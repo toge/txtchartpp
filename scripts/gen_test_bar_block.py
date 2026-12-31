@@ -47,7 +47,8 @@ def bar_block(series, cfg=None):
     fmt = cfg.get('format', '{:8.2f} ')
     offset = cfg.get('offset', 3)
     bar_sym = cfg.get('bar_symbol', '█')
-    height = cfg.get('height', interval)
+    max_abs = max(abs(minimum), abs(maximum))
+    height = cfg.get('height', max_abs)
     colors = cfg.get('colors', [])
 
     # ラベルの最大幅
@@ -59,9 +60,10 @@ def bar_block(series, cfg=None):
     label_width += offset
 
     def eighth_len(v):
-        if interval <= 0:
+        if max_abs <= 0 or height <= 0:
             return 0
-        return int(py_round(v / interval * height * 8.0))
+        cv = min(max(v, minimum), maximum)
+        return int(py_round(abs(cv) / max_abs * height * 8.0))
 
     EIGHTH = ['▏', '▎', '▍', '▌', '▋', '▊', '▉', '█']
 
@@ -108,12 +110,17 @@ def vbar_braille(series, cfg=None):
     cell_rows = max(int(cfg.get('height', 10)), 1)
     px_rows = cell_rows * 4
 
+    def clamp(n):
+        return min(max(n, minimum), maximum)
+
     def scaled(v):
         if interval <= 0:
             return (px_rows - 1) // 2
-        return int(py_round((maximum - v) / interval * (px_rows - 1)))
+        return int(py_round((clamp(v) - minimum) / interval * (px_rows - 1)))
 
-    zero_py = scaled(0.0) if minimum <= 0 <= maximum else -1
+    has_zero = minimum <= 0 <= maximum
+    zero_py = scaled(0.0) if has_zero else -1
+    baseline_py = zero_py if has_zero else (0 if minimum > 0 else px_rows - 1)
 
     categories = max(len(s) for s in series) if series else 0
     cell_cols = (categories * (len(series) * 2 + 1) + 1) // 2
@@ -144,8 +151,8 @@ def vbar_braille(series, cfg=None):
             if c >= len(s) or isnan(s[c]):
                 continue
             py = scaled(s[c])
-            lo = min(py, zero_py if zero_py >= 0 else py)
-            hi = max(py, zero_py if zero_py >= 0 else py)
+            lo = min(py, baseline_py)
+            hi = max(py, baseline_py)
             x0 = c * (len(series) * 2 + 1) + si * 2
             color = colors[si % len(colors)] if colors else None
             for y in range(lo, hi + 1):
@@ -170,9 +177,9 @@ def vbar_braille(series, cfg=None):
     fmt = cfg.get('format', '{:8.2f} ')
 
     zero_line = -1
-    if minimum <= 0 <= maximum:
+    if has_zero:
         if interval > 0:
-            zero_line = cell_rows - 1 - scaled(0.0) // 4
+            zero_line = cell_rows - 1 - zero_py // 4
         else:
             zero_line = cell_rows // 2
 
@@ -219,6 +226,7 @@ cases = [
     ("bbar_nan",     bar_block([1, 2, nanv, 4])),
     ("bbar_flat",    bar_block([2.0, 2.0, 2.0])),
     ("bbar_colors",  bar_block([[10, 20, 30], [40, 30, 20]], {'height': 10, 'colors': [red, blue]})),
+    ("bbar_pos_scale", bar_block([10, 20, 30, 40], {'height': 10})),
     ("bvbar_simple", vbar_braille([1, 2, 3, 4])),
     ("bvbar_neg",    vbar_braille([-3, -2, -1, 0, 1, 2, 3])),
     ("bvbar_multi",  vbar_braille([[10, 20, 30], [40, 30, 20]], {'height': 4})),
@@ -302,14 +310,21 @@ add_case("ブロック横棒: 多系列色付き",
     cpp_literal('bbar_colors', cases[5][1]),
     'bar_block(series, cfg) == expected_bbar_colors')
 
+add_case("ブロック横棒: 正の範囲で最大幅を超えない",
+    '    auto const series = std::vector<double>{10, 20, 30, 40};\n'
+    '    auto cfg = Config{};\n'
+    '    cfg.height = 10.0;\n',
+    cpp_literal('bbar_pos_scale', cases[6][1]),
+    'bar_block(series, cfg) == expected_bbar_pos_scale')
+
 add_case("点字縦棒: 基本",
     '    auto const series = std::vector<double>{1, 2, 3, 4};\n',
-    cpp_literal('bvbar_simple', cases[6][1]),
+    cpp_literal('bvbar_simple', cases[7][1]),
     'vbar_braille(series) == expected_bvbar_simple')
 
 add_case("点字縦棒: 負値",
     '    auto const series = std::vector<double>{-3, -2, -1, 0, 1, 2, 3};\n',
-    cpp_literal('bvbar_neg', cases[7][1]),
+    cpp_literal('bvbar_neg', cases[8][1]),
     'vbar_braille(series) == expected_bvbar_neg')
 
 add_case("点字縦棒: 多系列",
@@ -319,17 +334,17 @@ add_case("点字縦棒: 多系列",
     '    };\n'
     '    auto cfg = Config{};\n'
     '    cfg.height = 4.0;\n',
-    cpp_literal('bvbar_multi', cases[8][1]),
+    cpp_literal('bvbar_multi', cases[9][1]),
     'vbar_braille(series, cfg) == expected_bvbar_multi')
 
 add_case("点字縦棒: NaN スキップ",
     '    auto const series = std::vector<double>{1, 2, nan_value, 4};\n',
-    cpp_literal('bvbar_nan', cases[9][1]),
+    cpp_literal('bvbar_nan', cases[10][1]),
     'vbar_braille(series) == expected_bvbar_nan')
 
 add_case("点字縦棒: 一定値",
     '    auto const series = std::vector<double>{2.0, 2.0, 2.0};\n',
-    cpp_literal('bvbar_flat', cases[10][1]),
+    cpp_literal('bvbar_flat', cases[11][1]),
     'vbar_braille(series) == expected_bvbar_flat')
 
 add_case("点字縦棒: 多系列色付き",
@@ -340,7 +355,7 @@ add_case("点字縦棒: 多系列色付き",
     '    auto cfg = Config{};\n'
     '    cfg.height = 4.0;\n'
     '    cfg.colors = {red, blue};\n',
-    cpp_literal('bvbar_colors', cases[11][1]),
+    cpp_literal('bvbar_colors', cases[12][1]),
     'vbar_braille(series, cfg) == expected_bvbar_colors')
 
 add_case("ブロック横棒: 空系列 → 空文字列",
@@ -379,6 +394,15 @@ blocks.append('TEST_CASE("点字縦棒: エラー (min > max)") {\n'
     '    cfg.min = 10.0;\n'
     '    cfg.max = 1.0;\n'
     '    CHECK_THROWS_AS(vbar_braille(std::vector<double>{1, 2, 3}, cfg), std::invalid_argument);\n'
+    '}\n')
+
+blocks.append('TEST_CASE("ブロック横棒: 負値の端数で範囲外アクセスしない") {\n'
+    '    auto const series = std::vector<double>{-3, 3};\n'
+    '    auto cfg = Config{};\n'
+    '    cfg.height = 4.3;\n'
+    '    auto const out = bar_block(series, cfg);\n'
+    '    CHECK(!out.empty());\n'
+    '    CHECK(out.find("\\xe2\\x96\\x8e") != std::string::npos);\n'
     '}\n')
 
 import os

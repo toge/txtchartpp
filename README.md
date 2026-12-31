@@ -89,6 +89,7 @@ std::cout << txtchart::plot_braille(series) << '\n';
 ### 棒グラフ (横棒) 描画
 
 `bar()` は横棒グラフを描画する。行の先頭に値ラベル、その後に棒が伸びる。
+バー長はゼロを基準に値の絶対値を最大長へ比例配分し、負値の符号はラベルで示す。
 `bar_block()` はブロック要素 (U+258F..U+2588) を使い、1 セルを 8 段階
 (▏▎▍▌▋▊▉█) に分割して細かい長さ表現が可能。
 
@@ -118,9 +119,9 @@ std::cout << txtchart::vbar(series) << '\n';
 ```
 
 ```
-    4.00 ┤      █
-    2.50 ┤  █ █
-    1.00 ┤█
+    4.00 ┤      █      
+    2.50 ┤  █ █ █ █ █  
+    1.00 ┤█ █ █ █ █ █ █
 ```
 
 ### 棒グラフの多系列
@@ -156,7 +157,7 @@ std::cout << txtchart::vbar(series, cfg) << '\n';
 | ------------ | ------------------------------- | ------------------------ | -------------------------------------------------- |
 | `min`        | `std::optional<double>`         | 未設定 (自動)            | Y 軸の最小値 (クリップ)                            |
 | `max`        | `std::optional<double>`         | 未設定 (自動)            | Y 軸の最大値 (クリップ)                            |
-| `height`     | `std::optional<double>`         | `interval` (= max - min) | グラフの高さ (行数)                                |
+| `height`     | `std::optional<double>`         | `interval` (= max - min) | グラフの高さ (行数)。`bar()` / `bar_block()` ではバーの最大幅 |
 | `offset`     | `int`                           | 3                        | Y 軸ラベルの左マージン (最小 2)                    |
 | `format`     | `std::string`                   | `"{:8.2f} "`             | Y 軸ラベルの書式 (`std::format` 書式文字列)        |
 | `symbols`    | `std::array<std::string, 10>`   | asciichartpy 互換        | 描画シンボル (ボックス描画文字)                    |

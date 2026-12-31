@@ -537,7 +537,7 @@ inline auto plot_braille(std::vector<std::vector<double>> const& series, Config 
     auto const clamp = [minimum, maximum](double const n) -> double {
         return std::min(std::max(n, minimum), maximum);
     };
-    // 値 → ピクセル行 (0 = 最大値, px_rows-1 = 最小値)
+    // 値 → ピクセル行 (0 = 最小値(画面最下部), px_rows-1 = 最大値(画面最上部))
     auto const scaled = [&](double const v) -> int {
         if (interval <= 0.0) {
             return (px_rows - 1) / 2;
@@ -662,13 +662,16 @@ inline auto bar(std::vector<std::vector<double>> const& series, Config const& cf
     std::size_t label_width = detail::max_label_width(series, cfg.format);
     label_width += static_cast<std::size_t>(cfg.offset);
 
-    // バーの長さ (文字数)。値 0 は長さ 0。範囲外はクランプする (plot() と同様)
+    // バーの長さ (文字数)。ゼロを基準に絶対値を最大長へ比例配分する。
+    // 範囲外はクランプし、負値は絶対値の長さで描画する (符号はラベルで示す)。
+    double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
+    double const max_width = cfg.height.value_or(max_abs);
     auto const bar_len = [&](double const v) -> int {
-        if (interval <= 0.0) {
+        if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
         }
         auto const cv = std::min(std::max(v, minimum), maximum);
-        return static_cast<int>(detail::py_round(cv / interval * cfg.height.value_or(interval)));
+        return static_cast<int>(detail::py_round(std::abs(cv) / max_abs * max_width));
     };
 
     // カテゴリごとに系列分の行を積み重ねる
@@ -752,16 +755,18 @@ inline auto bar_block(std::vector<std::vector<double>> const& series, Config con
     label_width += static_cast<std::size_t>(cfg.offset);
 
     // バーの長さ (1/8 セル単位)。ブロック要素 (U+258F..U+2588) は 1 セルを 8 段階に分割できる。
-    // 範囲外はクランプする (plot() と同様)
+    // ゼロを基準に絶対値を最大長へ比例配分し、範囲外はクランプする。
     static constexpr std::array<std::string_view, 8> eighth_blocks = {
         "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█",
     };
+    double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
+    double const max_width = cfg.height.value_or(max_abs);
     auto const eighth_len = [&](double const v) -> int {
-        if (interval <= 0.0) {
+        if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
         }
         auto const cv = std::min(std::max(v, minimum), maximum);
-        return static_cast<int>(detail::py_round(cv / interval * cfg.height.value_or(interval) * 8.0));
+        return static_cast<int>(detail::py_round(std::abs(cv) / max_abs * max_width * 8.0));
     };
 
     // カテゴリごとに系列分の行を積み重ねる
@@ -851,8 +856,11 @@ inline auto vbar(std::vector<std::vector<double>> const& series, Config const& c
         auto const cv = std::min(std::max(v, minimum), maximum);
         return static_cast<int>(detail::py_round((maximum - cv) / interval * (rows - 1)));
     };
-    // ゼロラインの行位置 (区間外の場合は -1)
-    int const zero_y = (minimum <= 0.0 && maximum >= 0.0) ? scaled(0.0) : -1;
+    // ゼロラインの行位置 (区間外の場合は -1)。棒のベースラインは 0 が区間外なら
+    // 正の範囲では最下行、負の範囲では最上行に置く。
+    bool const has_zero = minimum <= 0.0 && maximum >= 0.0;
+    int const zero_y = has_zero ? scaled(0.0) : -1;
+    int const baseline_y = has_zero ? zero_y : (minimum > 0.0 ? rows - 1 : 0);
 
     // カテゴリ数 (全系列の最大長)
     std::size_t const categories = detail::max_categories(series);
@@ -875,11 +883,15 @@ inline auto vbar(std::vector<std::vector<double>> const& series, Config const& c
                 auto const& s = series[si];
                 if (c < s.size() && detail::is_number(s[c])) {
                     int const y = scaled(s[c]);
-                    int const lo = std::min(y, zero_y < 0 ? y : zero_y);
-                    int const hi = std::max(y, zero_y < 0 ? y : zero_y);
-                    std::string_view const color = cfg.colors.empty() ? std::string_view{}
-                                                                     : cfg.colors[si % cfg.colors.size()];
-                    out += detail::colorize((r >= lo && r <= hi) ? cfg.bar_symbol : " ", color);
+                    int const lo = std::min(y, baseline_y);
+                    int const hi = std::max(y, baseline_y);
+                    if (r >= lo && r <= hi) {
+                        std::string_view const color = cfg.colors.empty() ? std::string_view{}
+                                                                         : cfg.colors[si % cfg.colors.size()];
+                        out += detail::colorize(cfg.bar_symbol, color);
+                    } else {
+                        out += ' ';
+                    }
                 } else {
                     out += ' ';
                 }
@@ -936,15 +948,18 @@ inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config 
     int const cell_rows = std::max(static_cast<int>(std::lround(cfg.height.value_or(10.0))), 1);
     int const px_rows = cell_rows * 4;
 
-    // 値 → ピクセル行 (0 = 最大値, px_rows-1 = 最小値)。範囲外はクランプする (plot() と同様)
+    // 値 → ピクセル行 (0 = 最小値(画面最下部), px_rows-1 = 最大値(画面最上部))。
+    // 範囲外はクランプする (plot() と同様)
     auto const scaled = [&](double const v) -> int {
         if (interval <= 0.0) {
             return (px_rows - 1) / 2;
         }
         auto const cv = std::min(std::max(v, minimum), maximum);
-        return static_cast<int>(detail::py_round((maximum - cv) / interval * (px_rows - 1)));
+        return static_cast<int>(detail::py_round((cv - minimum) / interval * (px_rows - 1)));
     };
-    int const zero_py = (minimum <= 0.0 && maximum >= 0.0) ? scaled(0.0) : -1;
+    bool const has_zero = minimum <= 0.0 && maximum >= 0.0;
+    int const zero_py = has_zero ? scaled(0.0) : -1;
+    int const baseline_py = has_zero ? zero_py : (minimum > 0.0 ? 0 : px_rows - 1);
 
     // カテゴリ数 (全系列の最大長)
     std::size_t const categories = detail::max_categories(series);
@@ -962,8 +977,8 @@ inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config 
                 continue;
             }
             int const py = scaled(s[c]);
-            int const lo = std::min(py, zero_py < 0 ? py : zero_py);
-            int const hi = std::max(py, zero_py < 0 ? py : zero_py);
+            int const lo = std::min(py, baseline_py);
+            int const hi = std::max(py, baseline_py);
             int const x0 = static_cast<int>(c * (series.size() * 2 + 1) + si * 2);
             std::string_view const color = cfg.colors.empty() ? std::string_view{}
                                                              : cfg.colors[si % cfg.colors.size()];
@@ -995,11 +1010,7 @@ inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config 
     // Y 軸ラベルと軸シンボル
     int const offset = cfg.offset;
     auto const& symbols = cfg.symbols;
-    int zero_line = -1;
-    if (minimum <= 0.0 && maximum >= 0.0) {
-        int const py_zero = scaled(0.0);
-        zero_line = cell_rows - 1 - py_zero / 4;
-    }
+    int const zero_line = has_zero ? (cell_rows - 1 - zero_py / 4) : -1;
 
     std::string out;
     for (int i = 0; i < cell_rows; ++i) {
