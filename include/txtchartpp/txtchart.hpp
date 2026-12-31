@@ -66,6 +66,7 @@ namespace txtchart::detail {
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 #if defined(TXTCHARTPP_WASI_MINIMAL)
 #else
@@ -123,9 +124,9 @@ struct Config {
 
 namespace detail {
 
-/** @brief 数値判定。NaN なら false */
+/** @brief 数値判定。NaN と ±inf なら false */
 inline auto is_number(double const n) noexcept -> bool {
-    return !std::isnan(n);
+    return std::isfinite(n);
 }
 
 /**
@@ -193,7 +194,7 @@ constexpr std::array<int, 8> braille_dot_bits = {
 };
 
 /** @brief ANSI 色付き文字列を生成する (color が空ならそのまま返す) — BrailleGrid::render で使用 */
-[[nodiscard]] inline auto colorize(std::string const& ch, std::string_view const color) -> std::string;
+[[nodiscard]] inline auto colorize(std::string_view ch, std::string_view color) -> std::string;
 
 /** @brief 1セル=2列×4行のピクセルグリッドでドットを立てる */
 struct BrailleGrid {
@@ -207,7 +208,7 @@ struct BrailleGrid {
 
     /** @brief ピクセル座標 (px, py) にドットを立てる。範囲外は無視 */
     void set_pixel(int const px, int const py) noexcept {
-        if (py < 0 || py >= cell_rows * 4) {
+        if (px < 0 || py < 0 || py >= cell_rows * 4) {
             return;
         }
         int const cx = px / 2;
@@ -216,12 +217,14 @@ struct BrailleGrid {
         }
         int const cy = py / 4;
         int const dot = (3 - (py % 4)) + (px % 2) * 4; // 左列 0-3, 右列 4-7 (上下反転補正)
-        cells[static_cast<std::size_t>(cy) * cell_cols + cx] |= braille_dot_bits[static_cast<std::size_t>(dot)];
+        std::size_t const idx = static_cast<std::size_t>(cy) * static_cast<std::size_t>(cell_cols)
+            + static_cast<std::size_t>(cx);
+        cells[idx] |= static_cast<unsigned char>(braille_dot_bits[static_cast<std::size_t>(dot)]);
     }
 
     /** @brief ピクセル座標 (px, py) にドットを立てる (色付き) */
     void set_pixel(int const px, int const py, std::string_view const color) {
-        if (py < 0 || py >= cell_rows * 4) {
+        if (px < 0 || py < 0 || py >= cell_rows * 4) {
             return;
         }
         int const cx = px / 2;
@@ -230,31 +233,43 @@ struct BrailleGrid {
         }
         int const cy = py / 4;
         int const dot = (3 - (py % 4)) + (px % 2) * 4;
-        std::size_t const idx = static_cast<std::size_t>(cy) * cell_cols + cx;
-        cells[idx] |= braille_dot_bits[static_cast<std::size_t>(dot)];
-        if (cell_colors.empty()) {
-            cell_colors.assign(cells.size(), std::string_view{});
+        std::size_t const idx = static_cast<std::size_t>(cy) * static_cast<std::size_t>(cell_cols)
+            + static_cast<std::size_t>(cx);
+        cells[idx] |= static_cast<unsigned char>(braille_dot_bits[static_cast<std::size_t>(dot)]);
+        if (!color.empty()) {
+            if (cell_colors.empty()) {
+                cell_colors.assign(cells.size(), std::string_view{});
+            }
+            cell_colors[idx] = color;
         }
-        cell_colors[idx] = color;
+    }
+
+    /** @brief 指定したセル行 (cy) を UTF-8 の Braille 文字列に組み立てる */
+    [[nodiscard]] auto render_line(int const cy) const -> std::string {
+        std::string out;
+        out.reserve(static_cast<std::size_t>(cell_cols) * 3);
+        for (int cx = 0; cx < cell_cols; ++cx) {
+            std::size_t const idx = static_cast<std::size_t>(cy) * static_cast<std::size_t>(cell_cols)
+                + static_cast<std::size_t>(cx);
+            unsigned char const b = cells[idx];
+            std::string const ch = utf8_encode(static_cast<char32_t>(0x2800 + b));
+            if (!cell_colors.empty() && !cell_colors[idx].empty()) {
+                out += detail::colorize(ch, cell_colors[idx]);
+            } else {
+                out += ch;
+            }
+        }
+        return out;
     }
 
     /** @brief セルグリッドを UTF-8 の Braille 文字列に組み立てる (上から下) */
     [[nodiscard]] auto render() const -> std::string {
         std::string out;
         for (int cy = cell_rows - 1; cy >= 0; --cy) {
-            for (int cx = 0; cx < cell_cols; ++cx) {
-                std::size_t const idx = static_cast<std::size_t>(cy) * cell_cols + cx;
-                unsigned char const b = cells[idx];
-                std::string const ch = utf8_encode(static_cast<char32_t>(0x2800 + b));
-                if (!cell_colors.empty() && !cell_colors[idx].empty()) {
-                    out += detail::colorize(ch, cell_colors[idx]);
-                } else {
-                    out += ch;
-                }
-            }
-            if (cy != 0) {
+            if (cy != cell_rows - 1) {
                 out += '\n';
             }
+            out += render_line(cy);
         }
         return out;
     }
@@ -328,9 +343,28 @@ struct BrailleGrid {
     return label_width;
 }
 
-/** @brief 最小/最大/interval を計算する (min>max なら例外) */
+/** @brief Y 軸ラベル用オフセットの下限を保証する */
+[[nodiscard]] inline auto effective_offset(int const offset) noexcept -> int {
+    return offset < 2 ? 2 : offset;
+}
+
+/** @brief Config の異常値を検証する (非有限の min/max/height、0 以下の height) */
+inline void validate_config(Config const& cfg) {
+    if (cfg.min && !is_number(*cfg.min)) {
+        TXTCHARTPP_THROW(std::invalid_argument("The min value must be finite."));
+    }
+    if (cfg.max && !is_number(*cfg.max)) {
+        TXTCHARTPP_THROW(std::invalid_argument("The max value must be finite."));
+    }
+    if (cfg.height && (!is_number(*cfg.height) || *cfg.height <= 0.0)) {
+        TXTCHARTPP_THROW(std::invalid_argument("The height must be a positive finite number."));
+    }
+}
+
+/** @brief 最小/最大/interval を計算する (異常値や min>max なら例外) */
 inline auto resolve_min_max(double const data_min, double const data_max, Config const& cfg)
     -> std::tuple<double, double, double> {
+    validate_config(cfg);
     double const minimum = cfg.min.value_or(data_min);
     double const maximum = cfg.max.value_or(data_max);
     if (minimum > maximum) {
@@ -340,11 +374,16 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 }
 
 /** @brief ANSI 色付き文字列を生成する (color が空ならそのまま返す) */
-[[nodiscard]] inline auto colorize(std::string const& ch, std::string_view const color) -> std::string {
+[[nodiscard]] inline auto colorize(std::string_view ch, std::string_view color) -> std::string {
     if (color.empty()) {
-        return ch;
+        return std::string(ch);
     }
-    return std::string(color) + ch + std::string(reset);
+    std::string out;
+    out.reserve(color.size() + ch.size() + reset.size());
+    out.append(color);
+    out.append(ch);
+    out.append(reset);
+    return out;
 }
 
 } // namespace detail
@@ -374,7 +413,7 @@ inline auto plot(std::vector<std::vector<double>> const& series, Config const& c
     }
 
     auto const [minimum, maximum, interval] = detail::resolve_min_max(data_min, data_max, cfg);
-    int const offset = cfg.offset;
+    int const offset = detail::effective_offset(cfg.offset);
     double const height = cfg.height.value_or(interval);
     double const ratio = interval > 0.0 ? height / interval : 1.0;
 
@@ -390,9 +429,9 @@ inline auto plot(std::vector<std::vector<double>> const& series, Config const& c
     };
 
     // 幅 = offset + 最長系列の長さ
-    std::size_t width = offset;
+    std::size_t width = static_cast<std::size_t>(offset);
     for (auto const& s : series) {
-        width = std::max(width, static_cast<std::size_t>(offset + static_cast<int>(s.size())));
+        width = std::max(width, static_cast<std::size_t>(offset) + s.size());
     }
 
     // 行の初期化
@@ -537,7 +576,7 @@ inline auto plot_braille(std::vector<std::vector<double>> const& series, Config 
     auto const clamp = [minimum, maximum](double const n) -> double {
         return std::min(std::max(n, minimum), maximum);
     };
-    // 値 → ピクセル行 (0 = 最大値, px_rows-1 = 最小値)
+    // 値 → ピクセル行 (0 = 最小値(画面最下部), px_rows-1 = 最大値(画面最上部))
     auto const scaled = [&](double const v) -> int {
         if (interval <= 0.0) {
             return (px_rows - 1) / 2;
@@ -576,26 +615,8 @@ inline auto plot_braille(std::vector<std::vector<double>> const& series, Config 
         }
     }
 
-    // Braille グリッドを行に分割
-    std::string const braille_output = grid.render();
-    std::vector<std::string> grid_lines;
-    {
-        std::string line;
-        for (char const c : braille_output) {
-            if (c == '\n') {
-                grid_lines.push_back(line);
-                line.clear();
-            } else {
-                line += c;
-            }
-        }
-        if (!line.empty()) {
-            grid_lines.push_back(line);
-        }
-    }
-
     // Y 軸ラベルと軸シンボル
-    int const offset = cfg.offset;
+    int const offset = detail::effective_offset(cfg.offset);
     auto const& symbols = cfg.symbols;
 
     // ゼロラインの計算
@@ -615,17 +636,17 @@ inline auto plot_braille(std::vector<std::vector<double>> const& series, Config 
         std::string const axis_symbol = (i == zero_line) ? symbols[0] : symbols[1];
 
         int const col = std::max(offset - static_cast<int>(label.size()), 0);
-        std::string left_part = std::string(col, ' ') + label;
+        std::string left_part = std::string(static_cast<std::size_t>(col), ' ') + label;
         int const pad = (offset - 1) - col - static_cast<int>(label.size());
         if (pad > 0) {
-            left_part += std::string(pad, ' ');
+            left_part += std::string(static_cast<std::size_t>(pad), ' ');
         }
         left_part += axis_symbol;
 
         if (i != 0) {
             out += '\n';
         }
-        out += left_part + grid_lines[static_cast<std::size_t>(i)];
+        out += left_part + grid.render_line(cell_rows - 1 - i);
     }
     return out;
 }
@@ -660,7 +681,7 @@ inline auto bar(std::vector<std::vector<double>> const& series, Config const& cf
 
     // ラベルの最大幅
     std::size_t label_width = detail::max_label_width(series, cfg.format);
-    label_width += static_cast<std::size_t>(cfg.offset);
+    label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
 
     // バーの長さ (文字数)。値 0 は長さ 0。範囲外はクランプする (plot() と同様)
     auto const bar_len = [&](double const v) -> int {
@@ -749,7 +770,7 @@ inline auto bar_block(std::vector<std::vector<double>> const& series, Config con
 
     // ラベルの最大幅
     std::size_t label_width = detail::max_label_width(series, cfg.format);
-    label_width += static_cast<std::size_t>(cfg.offset);
+    label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
 
     // バーの長さ (1/8 セル単位)。ブロック要素 (U+258F..U+2588) は 1 セルを 8 段階に分割できる。
     // 範囲外はクランプする (plot() と同様)
@@ -788,8 +809,8 @@ inline auto bar_block(std::vector<std::vector<double>> const& series, Config con
                 for (int i = 0; i < full; ++i) {
                     bar_str += cfg.bar_symbol;
                 }
-                if (rem != 0) {
-                    bar_str += eighth_blocks[static_cast<std::size_t>(rem) - 1];
+                if (rem > 0) {
+                    bar_str += eighth_blocks[static_cast<std::size_t>(rem - 1)];
                 }
                 out += row + detail::colorize(bar_str, color);
             } else {
@@ -866,7 +887,9 @@ inline auto vbar(std::vector<std::vector<double>> const& series, Config const& c
         // Y 軸ラベルと軸シンボル
         double const label_value = maximum - (r * interval / (rows > 1 ? rows - 1 : 1));
         std::string const label = detail::format_label(cfg.format, label_value);
-        out += std::string(std::max(static_cast<int>(cfg.offset - label.size()), 0), ' ') + label;
+        int const label_len = static_cast<int>(label.size());
+        int const margin = std::max(detail::effective_offset(cfg.offset) - label_len, 0);
+        out += std::string(static_cast<std::size_t>(margin), ' ') + label;
         out += (r == zero_y) ? cfg.symbols[0] : cfg.symbols[1];
 
         // カテゴリごとの棒
@@ -974,26 +997,8 @@ inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config 
         }
     }
 
-    // Braille グリッドを行に分割
-    std::string const braille_output = grid.render();
-    std::vector<std::string> grid_lines;
-    {
-        std::string line;
-        for (char const c : braille_output) {
-            if (c == '\n') {
-                grid_lines.push_back(line);
-                line.clear();
-            } else {
-                line += c;
-            }
-        }
-        if (!line.empty()) {
-            grid_lines.push_back(line);
-        }
-    }
-
     // Y 軸ラベルと軸シンボル
-    int const offset = cfg.offset;
+    int const offset = detail::effective_offset(cfg.offset);
     auto const& symbols = cfg.symbols;
     int zero_line = -1;
     if (minimum <= 0.0 && maximum >= 0.0) {
@@ -1011,17 +1016,17 @@ inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config 
         std::string const axis_symbol = (i == zero_line) ? symbols[0] : symbols[1];
 
         int const col = std::max(offset - static_cast<int>(label.size()), 0);
-        std::string left_part = std::string(col, ' ') + label;
+        std::string left_part = std::string(static_cast<std::size_t>(col), ' ') + label;
         int const pad = (offset - 1) - col - static_cast<int>(label.size());
         if (pad > 0) {
-            left_part += std::string(pad, ' ');
+            left_part += std::string(static_cast<std::size_t>(pad), ' ');
         }
         left_part += axis_symbol;
 
         if (i != 0) {
             out += '\n';
         }
-        out += left_part + grid_lines[static_cast<std::size_t>(i)];
+        out += left_part + grid.render_line(cell_rows - 1 - i);
     }
     return out;
 }
@@ -1034,20 +1039,11 @@ inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config 
  * @throws std::invalid_argument min が max より大きい場合
  */
 inline auto vbar_braille(std::vector<double> const& series, Config const& cfg = {}) -> std::string {
-    if (series.empty()) {
+    auto const multi = detail::to_multi(series);
+    if (!multi) {
         return {};
     }
-    bool all_nan = true;
-    for (double const v : series) {
-        if (detail::is_number(v)) {
-            all_nan = false;
-            break;
-        }
-    }
-    if (all_nan) {
-        return {};
-    }
-    return vbar_braille(std::vector<std::vector<double>>{series}, cfg);
+    return vbar_braille(*multi, cfg);
 }
 
 /**

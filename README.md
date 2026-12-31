@@ -176,7 +176,11 @@ std::cout << txtchart::vbar(series, cfg) << '\n';
 ## エラー
 
 - `min > max` → `std::invalid_argument` を送出
+- `min` / `max` / `height` に非有限値、または `height <= 0` → `std::invalid_argument` を送出
+- 不正な `cfg.format` → `std::format_error` を送出
+- `cfg.offset` が 2 未満の場合は 2 にクランプ
 - 空系列 / 全 NaN 系列 → 空文字列を返す
+- 系列中の `±inf` は `NaN` と同様にスキップ
 
 ## WASI環境対応
 

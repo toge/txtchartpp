@@ -1,0 +1,230 @@
+/**
+ * @file test_robustness.cpp
+ * @brief 異常系・不変条件・設定の検証テスト
+ * @author toge (toge.mail@gmail.com)
+ * @date 2026-01-01
+ * @copyright Copyright (c) 2026 toge(toge.mail@gmail.com)
+ */
+#include <catch2/catch_all.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "txtchartpp/txtchart.hpp"
+
+using namespace txtchart;
+
+namespace {
+
+double const nan_value = std::numeric_limits<double>::quiet_NaN();
+double const inf_value = std::numeric_limits<double>::infinity();
+
+std::size_t count_lines(std::string const& s) {
+    if (s.empty()) {
+        return 0;
+    }
+    return static_cast<std::size_t>(std::count(s.begin(), s.end(), '\n')) + 1;
+}
+
+void check_all_throw(std::vector<double> const& series, std::vector<std::vector<double>> const& multi,
+                     Config const& cfg) {
+    CHECK_THROWS_AS(plot(series, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(plot(multi, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(plot_braille(series, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(plot_braille(multi, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(bar(series, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(bar(multi, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(bar_block(series, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(bar_block(multi, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(vbar(series, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(vbar(multi, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(vbar_braille(series, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(vbar_braille(multi, cfg), std::invalid_argument);
+}
+
+} // namespace
+
+TEST_CASE("異常値: ±inf をスキップしてクラッシュしない") {
+    auto const series = std::vector<double>{1.0, inf_value, -inf_value, 2.0, nan_value, 3.0};
+    auto const multi = std::vector<std::vector<double>>{series, {3.0, 2.0, 1.0}};
+    auto const check_no_inf = [](std::string const& s) {
+        CHECK(!s.empty());
+        CHECK(s.find("inf") == std::string::npos);
+        CHECK(s.find("nan") == std::string::npos);
+    };
+    check_no_inf(plot(series));
+    check_no_inf(plot(multi));
+    check_no_inf(plot_braille(series));
+    check_no_inf(plot_braille(multi));
+    check_no_inf(bar(series));
+    check_no_inf(bar(multi));
+    check_no_inf(bar_block(series));
+    check_no_inf(bar_block(multi));
+    check_no_inf(vbar(series));
+    check_no_inf(vbar(multi));
+    check_no_inf(vbar_braille(series));
+    check_no_inf(vbar_braille(multi));
+}
+
+TEST_CASE("offset <= 0 は最小値 2 にクランプされる") {
+    auto const series = std::vector<double>{1, 2, 3, 4};
+    auto const multi = std::vector<std::vector<double>>{series, {4, 3, 2, 1}};
+    Config clamp_cfg;
+    clamp_cfg.offset = 2;
+    for (int const bad_offset : {0, -1, -100}) {
+        Config bad_cfg;
+        bad_cfg.offset = bad_offset;
+        CHECK(plot(series, bad_cfg) == plot(series, clamp_cfg));
+        CHECK(plot(multi, bad_cfg) == plot(multi, clamp_cfg));
+        CHECK(plot_braille(series, bad_cfg) == plot_braille(series, clamp_cfg));
+        CHECK(plot_braille(multi, bad_cfg) == plot_braille(multi, clamp_cfg));
+        CHECK(bar(series, bad_cfg) == bar(series, clamp_cfg));
+        CHECK(bar(multi, bad_cfg) == bar(multi, clamp_cfg));
+        CHECK(bar_block(series, bad_cfg) == bar_block(series, clamp_cfg));
+        CHECK(bar_block(multi, bad_cfg) == bar_block(multi, clamp_cfg));
+        CHECK(vbar(series, bad_cfg) == vbar(series, clamp_cfg));
+        CHECK(vbar(multi, bad_cfg) == vbar(multi, clamp_cfg));
+        CHECK(vbar_braille(series, bad_cfg) == vbar_braille(series, clamp_cfg));
+        CHECK(vbar_braille(multi, bad_cfg) == vbar_braille(multi, clamp_cfg));
+    }
+}
+
+TEST_CASE("Config の異常値は std::invalid_argument を送出する") {
+    auto const series = std::vector<double>{1, 2, 3, 4};
+    auto const multi = std::vector<std::vector<double>>{series, {4, 3, 2, 1}};
+
+    Config cfg;
+    cfg.min = nan_value;
+    check_all_throw(series, multi, cfg);
+
+    cfg = Config{};
+    cfg.min = -inf_value;
+    check_all_throw(series, multi, cfg);
+
+    cfg = Config{};
+    cfg.max = inf_value;
+    check_all_throw(series, multi, cfg);
+
+    cfg = Config{};
+    cfg.max = nan_value;
+    check_all_throw(series, multi, cfg);
+
+    cfg = Config{};
+    cfg.height = -1.0;
+    check_all_throw(series, multi, cfg);
+
+    cfg = Config{};
+    cfg.height = 0.0;
+    check_all_throw(series, multi, cfg);
+
+    cfg = Config{};
+    cfg.height = nan_value;
+    check_all_throw(series, multi, cfg);
+
+    cfg = Config{};
+    cfg.height = inf_value;
+    check_all_throw(series, multi, cfg);
+}
+
+TEST_CASE("BrailleGrid: 負座標は無視され色配列も確保しない") {
+    detail::BrailleGrid grid{1, 1};
+    grid.set_pixel(-1, 0);
+    grid.set_pixel(-1, 0, red);
+    grid.set_pixel(0, -1, red);
+    CHECK(grid.cells[0] == 0);
+    CHECK(grid.cell_colors.empty());
+}
+
+TEST_CASE("不正な format は std::format_error を送出する") {
+    auto const series = std::vector<double>{1, 2, 3, 4};
+    auto const multi = std::vector<std::vector<double>>{series, {4, 3, 2, 1}};
+    Config cfg;
+    cfg.format = "{:q}";
+    CHECK_THROWS_AS(plot(series, cfg), std::format_error);
+    CHECK_THROWS_AS(plot(multi, cfg), std::format_error);
+    CHECK_THROWS_AS(plot_braille(series, cfg), std::format_error);
+    CHECK_THROWS_AS(plot_braille(multi, cfg), std::format_error);
+    CHECK_THROWS_AS(bar(series, cfg), std::format_error);
+    CHECK_THROWS_AS(bar(multi, cfg), std::format_error);
+    CHECK_THROWS_AS(bar_block(series, cfg), std::format_error);
+    CHECK_THROWS_AS(bar_block(multi, cfg), std::format_error);
+    CHECK_THROWS_AS(vbar(series, cfg), std::format_error);
+    CHECK_THROWS_AS(vbar(multi, cfg), std::format_error);
+    CHECK_THROWS_AS(vbar_braille(series, cfg), std::format_error);
+    CHECK_THROWS_AS(vbar_braille(multi, cfg), std::format_error);
+}
+
+TEST_CASE("colors / カスタムシンボルが全関数で適用される") {
+    auto const series = std::vector<double>{1, 2, 3, 4};
+    auto const multi = std::vector<std::vector<double>>{series, {4, 3, 2, 1}};
+    Config cfg;
+    cfg.colors = {red, blue};
+    cfg.symbols = {"+", "-", "(", ")", "=", "/", "\\", "|", "|", "!"};
+    cfg.bar_symbol = "*";
+
+    auto const plot_s = plot(multi, cfg);
+    CHECK(plot_s.find("\033[31m") != std::string::npos);
+    CHECK(plot_s.find("\033[34m") != std::string::npos);
+    CHECK(plot_s.find("+") != std::string::npos);
+    CHECK(plot_braille(multi, cfg).find("\033[31m") != std::string::npos);
+    CHECK(bar(series, cfg).find('*') != std::string::npos);
+    CHECK(bar(series, cfg).find("\033[31m") != std::string::npos);
+    CHECK(bar_block(series, cfg).find('*') != std::string::npos);
+    CHECK(bar_block(series, cfg).find("\033[31m") != std::string::npos);
+    CHECK(vbar(series, cfg).find('*') != std::string::npos);
+    CHECK(vbar(series, cfg).find("\033[31m") != std::string::npos);
+    CHECK(vbar_braille(series, cfg).find("\033[31m") != std::string::npos);
+}
+
+TEST_CASE("不変条件: 高さ設定と出力行数") {
+    auto const series = std::vector<double>{1, 2, 3, 4, 5};
+    auto const multi = std::vector<std::vector<double>>{series, {5, 4, 3, 2, 1}};
+    Config cfg;
+    cfg.height = 4.0;
+
+    CHECK(count_lines(plot_braille(series, cfg)) == 4);
+    CHECK(count_lines(plot_braille(multi, cfg)) == 4);
+    CHECK(count_lines(vbar(series, cfg)) == 4);
+    CHECK(count_lines(vbar(multi, cfg)) == 4);
+    CHECK(count_lines(vbar_braille(series, cfg)) == 4);
+    CHECK(count_lines(vbar_braille(multi, cfg)) == 4);
+    CHECK(count_lines(bar(multi, cfg)) == 10);      // 5 カテゴリ x 2 系列
+    CHECK(count_lines(bar_block(multi, cfg)) == 10);
+}
+
+TEST_CASE("不変条件: 縦グラフは最大値が最上段・最小値が最下段") {
+    auto const series = std::vector<double>{1, 2, 3, 4};
+    Config cfg;
+    cfg.height = 4.0;
+    for (std::string const& s : {plot_braille(series, cfg), vbar(series, cfg), vbar_braille(series, cfg)}) {
+        auto const first_nl = s.find('\n');
+        auto const last_nl = s.rfind('\n');
+        REQUIRE(first_nl != std::string::npos);
+        REQUIRE(last_nl != std::string::npos);
+        auto const top = s.substr(0, first_nl);
+        auto const bottom = s.substr(last_nl + 1);
+        CHECK(top.find("4.00") != std::string::npos);
+        CHECK(bottom.find("1.00") != std::string::npos);
+    }
+}
+
+TEST_CASE("多様なスケール・負値でもクラッシュしない") {
+    auto const positive = std::vector<double>{1e-6, 2e-6, 3e-6, 4e-6};
+    auto const large = std::vector<double>{1e6, 2e6, 3e6, 4e6};
+    auto const mixed = std::vector<double>{-4, 0, 4};
+    Config cfg;
+    cfg.height = 5.0;
+    for (auto const& s : {positive, large, mixed}) {
+        CHECK(!plot(s, cfg).empty());
+        CHECK(!plot_braille(s, cfg).empty());
+        CHECK(!bar(s, cfg).empty());
+        CHECK(!bar_block(s, cfg).empty());
+        CHECK(!vbar(s, cfg).empty());
+        CHECK(!vbar_braille(s, cfg).empty());
+    }
+}

@@ -18,6 +18,7 @@ add_executable(test_plot
     test_braille.cpp
     test_bar.cpp
     test_bar_block.cpp
+    test_robustness.cpp
 )
 target_link_libraries(test_plot PRIVATE txtchartpp::txtchartpp Catch2::Catch2WithMain)
 
