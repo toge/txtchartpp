@@ -4,13 +4,13 @@ set(TXTCHARTPP_VERSION "1.0.0")
 
 project(txtchartpp VERSION ${TXTCHARTPP_VERSION} LANGUAGES CXX)
 
-option(BUILD_TEST "Enable tests" ON)
-option(ENABLE_WASI_MINIMAL "Enable WASI minimal (no exceptions) mode - wasi-sdk wasm32-wasip1 assumed" OFF)
-option(ENABLE_FREESTANDING "Define TXTCHARTPP_FREESTANDING and add the freestanding check test (requires BUILD_TEST)" OFF)
-
-if(ENABLE_WASI_MINIMAL)
-    add_compile_definitions(TXTCHARTPP_WASI_MINIMAL=1)
+if(PROJECT_IS_TOP_LEVEL)
+    option(BUILD_TEST "Enable tests (legacy alias of TXTCHARTPP_BUILD_TESTS)" ON)
+    option(TXTCHARTPP_BUILD_TESTS "Enable txtchartpp tests" ${BUILD_TEST})
+else()
+    option(TXTCHARTPP_BUILD_TESTS "Enable txtchartpp tests" OFF)
 endif()
+option(ENABLE_WASI_MINIMAL "Enable WASI minimal (no exceptions) mode - wasi-sdk wasm32-wasip1 assumed" OFF)
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -19,19 +19,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-if(CMAKE_COMPILER_IS_GNUCXX)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra -pedantic")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g3")
-endif()
-
 add_library(txtchartpp INTERFACE)
 add_library(txtchartpp::txtchartpp ALIAS txtchartpp)
-# MSVC (cl.exe) には /std:c++26 が存在せず、CMake も cl.exe 向けに
-# cxx_std_26 feature を提供しないため /std:c++latest で代替する。
-if(MSVC)
-    target_compile_options(txtchartpp INTERFACE $<$<CXX_COMPILER_ID:MSVC>:/std:c++latest>)
-else()
-    target_compile_features(txtchartpp INTERFACE cxx_std_26)
+target_compile_features(txtchartpp INTERFACE cxx_std_20)
+if(ENABLE_WASI_MINIMAL)
+    target_compile_definitions(txtchartpp INTERFACE TXTCHARTPP_WASI_MINIMAL=1)
 endif()
 
 target_include_directories(txtchartpp INTERFACE
@@ -39,7 +31,7 @@ target_include_directories(txtchartpp INTERFACE
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
-if(BUILD_TEST)
+if(TXTCHARTPP_BUILD_TESTS)
     enable_testing()
     add_subdirectory(test)
 endif()
