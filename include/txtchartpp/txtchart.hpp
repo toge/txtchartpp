@@ -63,6 +63,7 @@ namespace txtchart::detail {
 #include <cstddef>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -75,24 +76,24 @@ namespace txtchart::detail {
 namespace txtchart {
 
 /** @brief ANSI 色コード定数 (asciichartpy のモジュール定数と互換) */
-inline constexpr std::string_view black      = "\033[30m";
-inline constexpr std::string_view red        = "\033[31m";
-inline constexpr std::string_view green      = "\033[32m";
-inline constexpr std::string_view yellow     = "\033[33m";
-inline constexpr std::string_view blue       = "\033[34m";
-inline constexpr std::string_view magenta    = "\033[35m";
-inline constexpr std::string_view cyan       = "\033[36m";
-inline constexpr std::string_view lightgray  = "\033[37m";
-inline constexpr std::string_view default_   = "\033[39m";
-inline constexpr std::string_view darkgray   = "\033[90m";
-inline constexpr std::string_view lightred   = "\033[91m";
-inline constexpr std::string_view lightgreen = "\033[92m";
-inline constexpr std::string_view lightyellow = "\033[93m";
-inline constexpr std::string_view lightblue  = "\033[94m";
-inline constexpr std::string_view lightmagenta = "\033[95m";
-inline constexpr std::string_view lightcyan  = "\033[96m";
-inline constexpr std::string_view white      = "\033[97m";
-inline constexpr std::string_view reset      = "\033[0m";
+inline constexpr char const* black      = "\033[30m";
+inline constexpr char const* red        = "\033[31m";
+inline constexpr char const* green      = "\033[32m";
+inline constexpr char const* yellow     = "\033[33m";
+inline constexpr char const* blue       = "\033[34m";
+inline constexpr char const* magenta    = "\033[35m";
+inline constexpr char const* cyan       = "\033[36m";
+inline constexpr char const* lightgray  = "\033[37m";
+inline constexpr char const* default_   = "\033[39m";
+inline constexpr char const* darkgray   = "\033[90m";
+inline constexpr char const* lightred   = "\033[91m";
+inline constexpr char const* lightgreen = "\033[92m";
+inline constexpr char const* lightyellow = "\033[93m";
+inline constexpr char const* lightblue  = "\033[94m";
+inline constexpr char const* lightmagenta = "\033[95m";
+inline constexpr char const* lightcyan  = "\033[96m";
+inline constexpr char const* white      = "\033[97m";
+inline constexpr char const* reset      = "\033[0m";
 
 /** @brief グラフ描画設定 */
 struct Config {
@@ -117,11 +118,25 @@ struct Config {
     };
     /** @brief 棒グラフのバー描画シンボル (bar() / bar_block() で使用) */
     std::string bar_symbol = "█";
-    /** @brief 系列ごとの ANSI 色コード。空なら色なし (asciichartpy の colors と互換) */
-    std::vector<std::string_view> colors;
+    /** @brief 系列ごとの ANSI 色コード。空なら色なし (動的生成した色文字列も安全に保持) */
+    std::vector<std::string> colors;
 };
 
 namespace detail {
+
+/** @brief 複数系列の非所有ビュー */
+using SeriesView = std::span<std::span<double const> const>;
+
+/** @brief vector<vector<double>> から非所有ビュー配列を作る */
+[[nodiscard]] inline auto make_series_view(std::vector<std::vector<double>> const& series)
+    -> std::vector<std::span<double const>> {
+    std::vector<std::span<double const>> views;
+    views.reserve(series.size());
+    for (auto const& s : series) {
+        views.emplace_back(s);
+    }
+    return views;
+}
 
 /** @brief 数値判定。NaN なら false */
 inline auto is_number(double const n) noexcept -> bool {
@@ -144,7 +159,7 @@ inline auto py_round(double const x) noexcept -> double {
 }
 
 /** @brief 全体の最小値/最大値を求める (NaN は無視) */
-[[nodiscard]] inline auto min_max(std::vector<std::vector<double>> const& series)
+[[nodiscard]] inline auto min_max(SeriesView const series)
     noexcept -> std::pair<double, double> {
     double minimum = std::numeric_limits<double>::max();
     double maximum = std::numeric_limits<double>::lowest();
@@ -260,22 +275,8 @@ struct BrailleGrid {
     }
 };
 
-/** @brief 単系列を複数系列に昇格する (空/全 NaN の場合は std::nullopt) */
-[[nodiscard]] inline auto to_multi(std::vector<double> const& s)
-    -> std::optional<std::vector<std::vector<double>>> {
-    if (s.empty()) {
-        return std::nullopt;
-    }
-    for (double const v : s) {
-        if (is_number(v)) {
-            return std::vector<std::vector<double>>{s};
-        }
-    }
-    return std::nullopt; // all NaN
-}
-
 /** @brief 全系列の最大長 (NaN を問わず) */
-[[nodiscard]] inline auto max_categories(std::vector<std::vector<double>> const& series) noexcept -> std::size_t {
+[[nodiscard]] inline auto max_categories(SeriesView const series) noexcept -> std::size_t {
     std::size_t n = 0;
     for (auto const& s : series) {
         n = std::max(n, s.size());
@@ -313,7 +314,7 @@ struct BrailleGrid {
 }
 
 /** @brief 全系列の数値でフォーマットしたラベルの最大幅 */
-[[nodiscard]] inline auto max_label_width(std::vector<std::vector<double>> const& series,
+[[nodiscard]] inline auto max_label_width(SeriesView const series,
                                           std::string const& format) -> std::size_t {
     std::size_t label_width = 0;
     for (auto const& s : series) {
@@ -356,7 +357,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
  * @return グラフ文字列 (asciichartpy の plot() と同一出力)
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto plot(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+[[nodiscard]] inline auto plot(std::span<std::span<double const> const> const series, Config const& cfg = {})
     -> std::string {
     if (series.empty()) {
         return {};
@@ -484,6 +485,13 @@ inline auto plot(std::vector<std::vector<double>> const& series, Config const& c
     return out;
 }
 
+/** @brief 複数系列 (vector) を plot に描画する */
+[[nodiscard]] inline auto plot(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+    -> std::string {
+    auto const views = detail::make_series_view(series);
+    return plot(std::span<std::span<double const> const>{views}, cfg);
+}
+
 /**
  * @brief 単一系列を ASCII グラフに描画する
  * @param series 値の列 (NaN で欠損を表せる)
@@ -491,12 +499,17 @@ inline auto plot(std::vector<std::vector<double>> const& series, Config const& c
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto plot(std::vector<double> const& series, Config const& cfg = {}) -> std::string {
-    auto const multi = detail::to_multi(series);
-    if (!multi) {
-        return {};
-    }
-    return plot(*multi, cfg);
+/** @brief 単一系列 (span) を plot に描画する */
+[[nodiscard]] inline auto plot(std::span<double const> series, Config const& cfg = {})
+    -> std::string {
+    std::array<std::span<double const>, 1> views{series};
+    return plot(std::span<std::span<double const> const>{views}, cfg);
+}
+
+/** @brief 単一系列 (vector) を plot に描画する */
+[[nodiscard]] inline auto plot(std::vector<double> const& series, Config const& cfg = {})
+    -> std::string {
+    return plot(std::span<double const>{series}, cfg);
 }
 
 /**
@@ -509,7 +522,7 @@ inline auto plot(std::vector<double> const& series, Config const& cfg = {}) -> s
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto plot_braille(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+[[nodiscard]] inline auto plot_braille(std::span<std::span<double const> const> const series, Config const& cfg = {})
     -> std::string {
     if (series.empty()) {
         return {};
@@ -630,6 +643,13 @@ inline auto plot_braille(std::vector<std::vector<double>> const& series, Config 
     return out;
 }
 
+/** @brief 複数系列 (vector) を plot_braille に描画する */
+[[nodiscard]] inline auto plot_braille(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+    -> std::string {
+    auto const views = detail::make_series_view(series);
+    return plot_braille(std::span<std::span<double const> const>{views}, cfg);
+}
+
 /**
  * @brief 複数系列を水平棒グラフに描画する (ASCII)
  * @details
@@ -641,7 +661,7 @@ inline auto plot_braille(std::vector<std::vector<double>> const& series, Config 
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto bar(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+[[nodiscard]] inline auto bar(std::span<std::span<double const> const> const series, Config const& cfg = {})
     -> std::string {
     if (series.empty()) {
         return {};
@@ -702,6 +722,13 @@ inline auto bar(std::vector<std::vector<double>> const& series, Config const& cf
     return out;
 }
 
+/** @brief 複数系列 (vector) を bar に描画する */
+[[nodiscard]] inline auto bar(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+    -> std::string {
+    auto const views = detail::make_series_view(series);
+    return bar(std::span<std::span<double const> const>{views}, cfg);
+}
+
 /**
  * @brief 単一系列を水平棒グラフに描画する (ASCII)
  * @param series 値の列 (NaN で欠損を表せる)
@@ -709,12 +736,17 @@ inline auto bar(std::vector<std::vector<double>> const& series, Config const& cf
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto bar(std::vector<double> const& series, Config const& cfg = {}) -> std::string {
-    auto const multi = detail::to_multi(series);
-    if (!multi) {
-        return {};
-    }
-    return bar(*multi, cfg);
+/** @brief 単一系列 (span) を bar に描画する */
+[[nodiscard]] inline auto bar(std::span<double const> series, Config const& cfg = {})
+    -> std::string {
+    std::array<std::span<double const>, 1> views{series};
+    return bar(std::span<std::span<double const> const>{views}, cfg);
+}
+
+/** @brief 単一系列 (vector) を bar に描画する */
+[[nodiscard]] inline auto bar(std::vector<double> const& series, Config const& cfg = {})
+    -> std::string {
+    return bar(std::span<double const>{series}, cfg);
 }
 
 /**
@@ -730,7 +762,7 @@ inline auto bar(std::vector<double> const& series, Config const& cfg = {}) -> st
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto bar_block(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+[[nodiscard]] inline auto bar_block(std::span<std::span<double const> const> const series, Config const& cfg = {})
     -> std::string {
     if (series.empty()) {
         return {};
@@ -800,6 +832,13 @@ inline auto bar_block(std::vector<std::vector<double>> const& series, Config con
     return out;
 }
 
+/** @brief 複数系列 (vector) を bar_block に描画する */
+[[nodiscard]] inline auto bar_block(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+    -> std::string {
+    auto const views = detail::make_series_view(series);
+    return bar_block(std::span<std::span<double const> const>{views}, cfg);
+}
+
 /**
  * @brief 単一系列を水平棒グラフに描画する (Braille)
  * @param series 値の列 (NaN で欠損を表せる)
@@ -807,12 +846,17 @@ inline auto bar_block(std::vector<std::vector<double>> const& series, Config con
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto bar_block(std::vector<double> const& series, Config const& cfg = {}) -> std::string {
-    auto const multi = detail::to_multi(series);
-    if (!multi) {
-        return {};
-    }
-    return bar_block(*multi, cfg);
+/** @brief 単一系列 (span) を bar_block に描画する */
+[[nodiscard]] inline auto bar_block(std::span<double const> series, Config const& cfg = {})
+    -> std::string {
+    std::array<std::span<double const>, 1> views{series};
+    return bar_block(std::span<std::span<double const> const>{views}, cfg);
+}
+
+/** @brief 単一系列 (vector) を bar_block に描画する */
+[[nodiscard]] inline auto bar_block(std::vector<double> const& series, Config const& cfg = {})
+    -> std::string {
+    return bar_block(std::span<double const>{series}, cfg);
 }
 
 /**
@@ -826,7 +870,7 @@ inline auto bar_block(std::vector<double> const& series, Config const& cfg = {})
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto vbar(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+[[nodiscard]] inline auto vbar(std::span<std::span<double const> const> const series, Config const& cfg = {})
     -> std::string {
     if (series.empty()) {
         return {};
@@ -892,6 +936,13 @@ inline auto vbar(std::vector<std::vector<double>> const& series, Config const& c
     return out;
 }
 
+/** @brief 複数系列 (vector) を vbar に描画する */
+[[nodiscard]] inline auto vbar(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+    -> std::string {
+    auto const views = detail::make_series_view(series);
+    return vbar(std::span<std::span<double const> const>{views}, cfg);
+}
+
 /**
  * @brief 単一系列を垂直棒グラフに描画する (ASCII)
  * @param series 値の列 (NaN で欠損を表せる)
@@ -899,12 +950,17 @@ inline auto vbar(std::vector<std::vector<double>> const& series, Config const& c
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto vbar(std::vector<double> const& series, Config const& cfg = {}) -> std::string {
-    auto const multi = detail::to_multi(series);
-    if (!multi) {
-        return {};
-    }
-    return vbar(*multi, cfg);
+/** @brief 単一系列 (span) を vbar に描画する */
+[[nodiscard]] inline auto vbar(std::span<double const> series, Config const& cfg = {})
+    -> std::string {
+    std::array<std::span<double const>, 1> views{series};
+    return vbar(std::span<std::span<double const> const>{views}, cfg);
+}
+
+/** @brief 単一系列 (vector) を vbar に描画する */
+[[nodiscard]] inline auto vbar(std::vector<double> const& series, Config const& cfg = {})
+    -> std::string {
+    return vbar(std::span<double const>{series}, cfg);
 }
 
 /**
@@ -918,7 +974,7 @@ inline auto vbar(std::vector<double> const& series, Config const& cfg = {}) -> s
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+[[nodiscard]] inline auto vbar_braille(std::span<std::span<double const> const> const series, Config const& cfg = {})
     -> std::string {
     if (series.empty()) {
         return {};
@@ -1026,6 +1082,13 @@ inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config 
     return out;
 }
 
+/** @brief 複数系列 (vector) を vbar_braille に描画する */
+[[nodiscard]] inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+    -> std::string {
+    auto const views = detail::make_series_view(series);
+    return vbar_braille(std::span<std::span<double const> const>{views}, cfg);
+}
+
 /**
  * @brief 単一系列を垂直棒グラフに描画する (Braille)
  * @param series 値の列 (NaN で欠損を表せる)
@@ -1033,21 +1096,17 @@ inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config 
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto vbar_braille(std::vector<double> const& series, Config const& cfg = {}) -> std::string {
-    if (series.empty()) {
-        return {};
-    }
-    bool all_nan = true;
-    for (double const v : series) {
-        if (detail::is_number(v)) {
-            all_nan = false;
-            break;
-        }
-    }
-    if (all_nan) {
-        return {};
-    }
-    return vbar_braille(std::vector<std::vector<double>>{series}, cfg);
+/** @brief 単一系列 (span) を vbar_braille に描画する */
+[[nodiscard]] inline auto vbar_braille(std::span<double const> series, Config const& cfg = {})
+    -> std::string {
+    std::array<std::span<double const>, 1> views{series};
+    return vbar_braille(std::span<std::span<double const> const>{views}, cfg);
+}
+
+/** @brief 単一系列 (vector) を vbar_braille に描画する */
+[[nodiscard]] inline auto vbar_braille(std::vector<double> const& series, Config const& cfg = {})
+    -> std::string {
+    return vbar_braille(std::span<double const>{series}, cfg);
 }
 
 /**
@@ -1057,13 +1116,17 @@ inline auto vbar_braille(std::vector<double> const& series, Config const& cfg = 
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto plot_braille(std::vector<double> const& series, Config const& cfg = {})
+/** @brief 単一系列 (span) を plot_braille に描画する */
+[[nodiscard]] inline auto plot_braille(std::span<double const> series, Config const& cfg = {})
     -> std::string {
-    auto const multi = detail::to_multi(series);
-    if (!multi) {
-        return {};
-    }
-    return plot_braille(*multi, cfg);
+    std::array<std::span<double const>, 1> views{series};
+    return plot_braille(std::span<std::span<double const> const>{views}, cfg);
+}
+
+/** @brief 単一系列 (vector) を plot_braille に描画する */
+[[nodiscard]] inline auto plot_braille(std::vector<double> const& series, Config const& cfg = {})
+    -> std::string {
+    return plot_braille(std::span<double const>{series}, cfg);
 }
 
 } // namespace txtchart
