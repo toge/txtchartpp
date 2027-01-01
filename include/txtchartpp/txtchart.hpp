@@ -354,6 +354,15 @@ struct BrailleGrid {
     return offset < 2 ? 2 : offset;
 }
 
+/** @brief 行数・幅などの描画寸法が非負・有限・整数範囲内であることを検証する */
+inline void validate_dimension(double const value, char const* const message) {
+    (void)message;
+    constexpr double max_dimension = static_cast<double>(std::numeric_limits<int>::max() / 4);
+    if (!is_number(value) || value < 0.0 || value > max_dimension) {
+        TXTCHARTPP_THROW(std::invalid_argument(message));
+    }
+}
+
 /** @brief Config の異常値を検証する (非有限の min/max/height、0 以下の height) */
 inline void validate_config(Config const& cfg) {
     if (cfg.min && !is_number(*cfg.min)) {
@@ -362,9 +371,11 @@ inline void validate_config(Config const& cfg) {
     if (cfg.max && !is_number(*cfg.max)) {
         TXTCHARTPP_THROW(std::invalid_argument("The max value must be finite."));
     }
-    constexpr double max_height = static_cast<double>(std::numeric_limits<int>::max() / 4);
-    if (cfg.height && (!is_number(*cfg.height) || *cfg.height <= 0.0 || *cfg.height > max_height)) {
+    if (cfg.height && *cfg.height <= 0.0) {
         TXTCHARTPP_THROW(std::invalid_argument("The height must be a positive finite number within range."));
+    }
+    if (cfg.height) {
+        validate_dimension(*cfg.height, "The height must be a positive finite number within range.");
     }
 }
 
@@ -422,6 +433,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     auto const [minimum, maximum, interval] = detail::resolve_min_max(data_min, data_max, cfg);
     int const offset = detail::effective_offset(cfg.offset);
     double const height = cfg.height.value_or(interval);
+    detail::validate_dimension(height, "The effective height must be finite and within range.");
     double const ratio = interval > 0.0 ? height / interval : 1.0;
 
     int const min2 = static_cast<int>(std::floor(minimum * ratio));
@@ -582,7 +594,9 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     auto const [minimum, maximum, interval] = detail::resolve_min_max(data_min, data_max, cfg);
 
     // 高さはセル行数。各セルが 4 ピクセル行に相当する
-    int const cell_rows = std::max(static_cast<int>(std::lround(cfg.height.value_or(10.0))), 1);
+    double const cell_height = cfg.height.value_or(10.0);
+    detail::validate_dimension(cell_height, "The effective height must be finite and within range.");
+    int const cell_rows = std::max(static_cast<int>(std::lround(cell_height)), 1);
     int const px_rows = cell_rows * 4;
 
     // 幅は最長系列の長さ。各データ点が 1 ピクセル列 = 0.5 セル
@@ -709,6 +723,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     // 範囲外はクランプし、負値は絶対値の長さで描画する (符号はラベルで示す)。
     double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
     double const max_width = cfg.height.value_or(max_abs);
+    detail::validate_dimension(max_width, "The effective bar width must be finite and within range.");
     auto const bar_len = [&](double const v) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
@@ -819,6 +834,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     };
     double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
     double const max_width = cfg.height.value_or(max_abs);
+    detail::validate_dimension(max_width, "The effective bar width must be finite and within range.");
     auto const eighth_len = [&](double const v) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
@@ -920,6 +936,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
     // 行数
     double const height = cfg.height.value_or(interval);
+    detail::validate_dimension(height, "The effective height must be finite and within range.");
     int const rows = static_cast<int>(std::max(height, 1.0));
     // 値 → 行位置 (0 = 最大値, rows-1 = 最小値)。範囲外はクランプする (plot() と同様)
     auto const scaled = [&](double const v) -> int {
@@ -1032,7 +1049,9 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     auto const [minimum, maximum, interval] = detail::resolve_min_max(data_min, data_max, cfg);
 
     // セル行数 (各セルが 4 ピクセル行)
-    int const cell_rows = std::max(static_cast<int>(std::lround(cfg.height.value_or(10.0))), 1);
+    double const cell_height = cfg.height.value_or(10.0);
+    detail::validate_dimension(cell_height, "The effective height must be finite and within range.");
+    int const cell_rows = std::max(static_cast<int>(std::lround(cell_height)), 1);
     int const px_rows = cell_rows * 4;
 
     // 値 → ピクセル行 (0 = 最小値(画面最下部), px_rows-1 = 最大値(画面最上部))。

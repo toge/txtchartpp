@@ -257,3 +257,22 @@ TEST_CASE("多様なスケール・負値でもクラッシュしない") {
         CHECK(!vbar_braille(s, cfg).empty());
     }
 }
+
+
+TEST_CASE("既定の高さ・幅が巨大になるデータは std::invalid_argument を送出する") {
+    auto const huge = std::vector<double>{0.0, 1e9};
+    Config const default_cfg;
+    CHECK_THROWS_AS(plot(huge, default_cfg), std::invalid_argument);
+    CHECK_THROWS_AS(vbar(huge, default_cfg), std::invalid_argument);
+    CHECK_THROWS_AS(bar(huge, default_cfg), std::invalid_argument);
+    CHECK_THROWS_AS(bar_block(huge, default_cfg), std::invalid_argument);
+
+    Config small_cfg;
+    small_cfg.height = 5.0;
+    CHECK_NOTHROW(plot(huge, small_cfg));
+    CHECK_NOTHROW(vbar(huge, small_cfg));
+    CHECK_NOTHROW(bar(huge, small_cfg));
+    CHECK_NOTHROW(bar_block(huge, small_cfg));
+    CHECK_NOTHROW(plot_braille(huge, default_cfg));
+    CHECK_NOTHROW(vbar_braille(huge, default_cfg));
+}
