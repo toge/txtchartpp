@@ -7,6 +7,10 @@
  */
 #include "txtchartpp/txtchart.hpp"
 
+#ifdef TXTCHARTPP_THROW
+#  error "TXTCHARTPP_THROW must not leak into the global macro namespace"
+#endif
+
 #include <cstdio>
 #include <string>
 
@@ -43,6 +47,14 @@ int main() {
         auto const label = txtchart::detail::format_label("ignored", 12.3456);
         CHECK(label.size() >= 9);
         CHECK(label.find("12.35") != std::string::npos);
+    }
+
+    // 3b. 大きな有限値でも固定書式バッファがあふれて空白にならない
+    {
+        auto const label = txtchart::detail::format_label("ignored", 1e40);
+        CHECK(label.find_first_not_of(' ') != std::string::npos);
+        CHECK(label.size() > 40);
+        CHECK(label.ends_with(".00 "));
     }
 
     // 4. 例外なしでも正常系はリンク・実行できる
