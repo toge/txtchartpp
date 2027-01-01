@@ -18,7 +18,7 @@
 /**
  * @brief WASI Minimal モード設定。
  *
- * TXTCHARTPP_WASI_MINIMAL が定義されると、ライブラリ内の全ての例外送出
+ * TXTCHARTPP_WASI_MINIMAL が 1 のとき、ライブラリ内の全ての例外送出
  * (TXTCHARTPP_THROW) が std::abort() に置き換わり、-fno-exceptions でも
  * ビルドできる「例外なしモード」になる。hosted 専用の <format> も使わず
  * std::to_chars ベースの固定書式 ("{:8.2f} " 相当) で Y 軸ラベルを生成する
@@ -26,7 +26,7 @@
  * 従来どおりコンパイルエラーになる。
  * wasm32-wasip1 / wasm32-emscripten は WASI/hosted とみなすため自動では
  * 有効にならず、WASI 上で最小構成を検証する場合は手動で
- * `-DTXTCHARTPP_WASI_MINIMAL` を指定する。本ライブラリの WASI 対応は
+ * `-DTXTCHARTPP_WASI_MINIMAL=1` を指定する。本ライブラリの WASI 対応は
  * wasi-sdk sysroot を用いた wasm32-wasip1 でのビルドを想定
  * (wasm3, wasmedge 等で実行可能)。
  *
@@ -36,16 +36,19 @@
 #if !defined(TXTCHARTPP_WASI_MINIMAL) && defined(__wasm__) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
 #  define TXTCHARTPP_WASI_MINIMAL 1
 #endif
+#ifndef TXTCHARTPP_WASI_MINIMAL
+#  define TXTCHARTPP_WASI_MINIMAL 0
+#endif
 
 /**
  * @brief 例外送出の統一マクロ。
  *
- * hosted (既定) では `throw expr` に展開する。TXTCHARTPP_WASI_MINIMAL 定義時は
+ * hosted (既定) では `throw expr` に展開する。TXTCHARTPP_WASI_MINIMAL=1 のときは
  * expr を評価せず `detail::fail()` を呼ぶ。fail() は非 constexpr のため
  * コンパイル時評価では従来どおりコンパイルエラーになり、実行時は std::abort() する。
  * これにより -fno-exceptions でもライブラリ全体がビルドできる。
  */
-#ifndef TXTCHARTPP_WASI_MINIMAL
+#if !(TXTCHARTPP_WASI_MINIMAL + 0)
 #  include <stdexcept>
 #  define TXTCHARTPP_THROW(expr) throw expr
 #else
@@ -70,8 +73,7 @@ namespace txtchart::detail {
 #include <tuple>
 #include <utility>
 #include <vector>
-#if defined(TXTCHARTPP_WASI_MINIMAL)
-#else
+#if !(TXTCHARTPP_WASI_MINIMAL + 0)
 #  include <format>
 #endif
 
@@ -310,9 +312,9 @@ struct BrailleGrid {
  * std::to_chars (fixed, 小数 2 桁) による既定書式 ("{:8.2f} " 相当) で生成する。
  */
 [[nodiscard]] inline auto format_label(std::string const& format, double const v) -> std::string {
-#if defined(TXTCHARTPP_WASI_MINIMAL)
+#if (TXTCHARTPP_WASI_MINIMAL + 0)
     (void)format;
-    char buf[40];
+    char buf[320];
     auto const res = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed, 2);
     if (res.ec != std::errc{}) {
         // 巨大値などでバッファに入らない場合は既定幅の空欄で代替
@@ -1181,5 +1183,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 }
 
 } // namespace txtchart
+
+#undef TXTCHARTPP_THROW
 
 #endif // TXTCHARTPP_TXT_CHART_HPP

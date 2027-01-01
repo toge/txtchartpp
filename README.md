@@ -193,14 +193,14 @@ txtchartppは `<string>` / `<vector>` 等の hosted ヘッダを必要とする�
 
 | 方法 | 手順 |
 |---|---|
-| コンパイラフラグ | `-DTXTCHARTPP_WASI_MINIMAL` を付与（`g++ -DTXTCHARTPP_WASI_MINIMAL -I include ...`） |
+| コンパイラフラグ | `-DTXTCHARTPP_WASI_MINIMAL=1` を付与（`g++ -DTXTCHARTPP_WASI_MINIMAL=1 -I include ...`） |
 | CMake | `-DENABLE_WASI_MINIMAL=ON`（`include/txtchartpp/txtchart.hpp` のコメント参照） |
 
-`wasm32-wasip1` / `wasm32-emscripten` は WASI/hosted とみなすため自動では有効にならず、WASI 上で WASI_MINIMAL サブセットを検証したい場合は明示的に `-DTXTCHARTPP_WASI_MINIMAL` を付与する。それ以外の `__STDC_HOSTED__ == 0` 環境でも明示的なフラグが必要。clang での WASI ビルド例は `include/txtchartpp/txtchart.hpp` のコメントを参照。
+`wasm32-wasip1` / `wasm32-emscripten` は WASI/hosted とみなすため自動では有効にならず、WASI 上で WASI_MINIMAL サブセットを検証したい場合は明示的に `-DTXTCHARTPP_WASI_MINIMAL=1` を付与する。それ以外の `__STDC_HOSTED__ == 0` 環境でも明示的なフラグが必要。clang での WASI ビルド例は `include/txtchartpp/txtchart.hpp` のコメントを参照。
 
 ### 例外なしモードの挙動
 
-`TXTCHARTPP_WASI_MINIMAL` 定義時、ライブラリ内の全ての例外送出は `TXTCHARTPP_THROW` マクロ（`include/txtchartpp/txtchart.hpp`）経由で `std::abort()` に置き換わる。`<stdexcept>` は include されず、`-fno-exceptions` でビルドできる。hosted 専用の `<format>` も使わず、Y 軸ラベルは `std::to_chars` ベースの固定書式（既定の `"{:8.2f} "` 相当）で生成される。
+`TXTCHARTPP_WASI_MINIMAL=1` のとき、ライブラリ内の全ての例外送出は `TXTCHARTPP_THROW` マクロ（`include/txtchartpp/txtchart.hpp`）経由で `std::abort()` に置き換わる。`<stdexcept>` は include されず、`-fno-exceptions` でビルドできる。hosted 専用の `<format>` も使わず、Y 軸ラベルは `std::to_chars` ベースの固定書式（既定の `"{:8.2f} "` 相当）で生成される。
 
 | 機能                              | hosted                         | WASI_MINIMAL                                      |
 | --------------------------------- | ------------------------------ | ------------------------------------------------- |
