@@ -302,6 +302,15 @@ TEST_CASE("plot: 1 文字ラベルが Y 軸シンボルに上書きされない"
     CHECK(empty_first.starts_with("  \xe2\x94\xa4 "));
 }
 
+TEST_CASE("bar_block: INT_MAX/8 を超える幅は std::invalid_argument を送出する") {
+    Config cfg;
+    cfg.height = static_cast<double>(std::numeric_limits<int>::max() / 8 + 1);
+    CHECK_THROWS_AS(bar_block(std::vector<double>{0.0}, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(bar_block(std::vector<double>{1.0}, cfg), std::invalid_argument);
+    cfg.height = static_cast<double>(std::numeric_limits<int>::max() / 8);
+    CHECK_NOTHROW(bar_block(std::vector<double>{0.0}, cfg));
+}
+
 TEST_CASE("既定の高さ・幅が巨大になるデータは std::invalid_argument を送出する") {
     auto const huge = std::vector<double>{0.0, 1e9};
     Config const default_cfg;

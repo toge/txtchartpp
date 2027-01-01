@@ -359,9 +359,10 @@ struct BrailleGrid {
 }
 
 /** @brief 行数・幅などの描画寸法が非負・有限・整数範囲内であることを検証する */
-inline void validate_dimension(double const value, char const* const message) {
+inline void validate_dimension(double const value, char const* const message,
+                               double const max_dimension =
+                                   static_cast<double>(std::numeric_limits<int>::max() / 4)) {
     (void)message;
-    constexpr double max_dimension = static_cast<double>(std::numeric_limits<int>::max() / 4);
     if (!is_number(value) || value < 0.0 || value > max_dimension) {
         TXTCHARTPP_THROW(std::invalid_argument(message));
     }
@@ -866,7 +867,8 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     };
     double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
     double const max_width = cfg.height.value_or(std::max(max_abs, 1.0));
-    detail::validate_dimension(max_width, "The effective bar width must be finite and within range.");
+    detail::validate_dimension(max_width, "The effective bar width must be finite and within range.",
+        static_cast<double>(std::numeric_limits<int>::max() / 8));
     auto const eighth_len = [&](double const v) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
