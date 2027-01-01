@@ -46,7 +46,7 @@ def bar(series, cfg=None):
     offset = cfg.get('offset', 3)
     bar_sym = cfg.get('bar_symbol', '█')
     max_abs = max(abs(minimum), abs(maximum))
-    height = cfg.get('height', max_abs)
+    height = cfg.get('height', max(max_abs, 1.0))
     colors = cfg.get('colors', [])
 
     # ラベルの最大幅
@@ -184,6 +184,7 @@ cases = [
     ("vbar_nan",    vbar([1, 2, nanv, 4])),
     ("vbar_flat",   vbar([2.0, 2.0, 2.0])),
     ("vbar_colors", vbar([[10, 20, 30], [40, 30, 20]], {'height': 6, 'colors': [red, blue]})),
+    ("bar_small",   bar([0.4])),
 ]
 
 hdr = '''/**

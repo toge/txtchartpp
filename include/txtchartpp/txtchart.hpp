@@ -665,7 +665,7 @@ inline auto bar(std::vector<std::vector<double>> const& series, Config const& cf
     // バーの長さ (文字数)。ゼロを基準に絶対値を最大長へ比例配分する。
     // 範囲外はクランプし、負値は絶対値の長さで描画する (符号はラベルで示す)。
     double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
-    double const max_width = cfg.height.value_or(max_abs);
+    double const max_width = cfg.height.value_or(std::max(max_abs, 1.0));
     auto const bar_len = [&](double const v) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
@@ -763,7 +763,7 @@ inline auto bar_block(std::vector<std::vector<double>> const& series, Config con
         "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█",
     };
     double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
-    double const max_width = cfg.height.value_or(max_abs);
+    double const max_width = cfg.height.value_or(std::max(max_abs, 1.0));
     auto const eighth_len = [&](double const v) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
