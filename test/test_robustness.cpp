@@ -259,6 +259,16 @@ TEST_CASE("多様なスケール・負値でもクラッシュしない") {
 }
 
 
+TEST_CASE("detail::py_round は半整数の近傍を Python の round と同様に丸める") {
+    CHECK(detail::py_round(2.5) == 2.0);
+    CHECK(detail::py_round(3.5) == 4.0);
+    CHECK(detail::py_round(-2.5) == -2.0);
+    CHECK(detail::py_round(-3.5) == -4.0);
+    CHECK(detail::py_round(2.5 + 1e-13) == 3.0);
+    CHECK(detail::py_round(2.5 - 1e-13) == 2.0);
+    CHECK(detail::py_round(-2.5 - 1e-13) == -3.0);
+}
+
 TEST_CASE("plot: 2^53 を超えるスケールは std::invalid_argument を送出する") {
     Config cfg;
     cfg.height = 10.0;

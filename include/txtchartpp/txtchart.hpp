@@ -173,12 +173,11 @@ inline auto is_number(double const n) noexcept -> bool {
  * half-away-from-zero なので、境界値で出力がずれるのを防ぐ。
  */
 inline auto py_round(double const x) noexcept -> double {
-    double const r = std::round(x);
-    double const fr = x - std::floor(x);
-    if (std::abs(fr - 0.5) > 1e-12) {
-        return r;
-    }
     double const f = std::floor(x);
+    double const fr = x - f;
+    if (fr != 0.5) {
+        return std::round(x);
+    }
     return std::fmod(f, 2.0) != 0.0 ? f + 1.0 : f;
 }
 
