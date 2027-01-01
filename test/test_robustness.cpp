@@ -259,6 +259,13 @@ TEST_CASE("多様なスケール・負値でもクラッシュしない") {
 }
 
 
+TEST_CASE("plot: 2^53 を超えるスケールは std::invalid_argument を送出する") {
+    Config cfg;
+    cfg.height = 10.0;
+    CHECK_THROWS_AS(plot(std::vector<double>{1e16, 1e16 + 1.0}, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(plot(std::vector<double>{1e16, 1e16 + 2.0}, cfg), std::invalid_argument);
+}
+
 TEST_CASE("plot: 大きなオフセットや狭小レンジでもオーバーフローしない") {
     Config cfg;
     cfg.height = 10.0;

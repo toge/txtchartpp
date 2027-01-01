@@ -436,12 +436,16 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     detail::validate_dimension(height, "The effective height must be finite and within range.");
     double const ratio = interval > 0.0 ? height / interval : 1.0;
 
-    double const anchor = std::floor(minimum * ratio);
-    double const d_rows = std::ceil(maximum * ratio) - anchor;
-    if (!detail::is_number(d_rows) || d_rows < 0.0 ||
-        d_rows > static_cast<double>(std::numeric_limits<int>::max() - 1)) {
-        TXTCHARTPP_THROW(std::invalid_argument("The chart height/range overflows."));
+    double const scaled_min = minimum * ratio;
+    double const scaled_max = maximum * ratio;
+    constexpr double max_exact = 9007199254740992.0; // 2^53
+    if (!detail::is_number(scaled_min) || !detail::is_number(scaled_max) ||
+        std::abs(scaled_min) > max_exact || std::abs(scaled_max) > max_exact) {
+        TXTCHARTPP_THROW(std::invalid_argument("The chart range is too large for exact scaling."));
     }
+    double const anchor = std::floor(scaled_min);
+    double const d_rows = std::ceil(scaled_max) - anchor;
+    detail::validate_dimension(d_rows, "The chart height/range overflows.");
     int const rows = static_cast<int>(d_rows);
 
     auto const clamp = [minimum, maximum](double const n) -> double {
