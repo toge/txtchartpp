@@ -124,7 +124,8 @@ def vbar_braille(series, cfg=None):
     baseline_py = zero_py if has_zero else (0 if minimum > 0 else px_rows - 1)
 
     categories = max(len(s) for s in series) if series else 0
-    cell_cols = (categories * (len(series) * 2 + 1) + 1) // 2
+    px_cols = categories * (len(series) * 2 + 1) - 1 if categories > 0 else 0
+    cell_cols = (px_cols + 1) // 2
 
     cells = [0] * (cell_cols * cell_rows)
     cell_colors = [None] * (cell_cols * cell_rows)
