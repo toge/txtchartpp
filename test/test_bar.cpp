@@ -10,6 +10,7 @@
  */
 #include <catch2/catch_all.hpp>
 
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -245,4 +246,11 @@ TEST_CASE("縦棒: エラー (min > max)") {
     cfg.min = 10.0;
     cfg.max = 1.0;
     CHECK_THROWS_AS(vbar(std::vector<double>{1, 2, 3}, cfg), std::invalid_argument);
+}
+
+TEST_CASE("横棒: ゼロ値に色コードを付与しない") {
+    auto cfg = Config{};
+    cfg.colors = {red};
+    auto const out = bar(std::vector<double>{0, 1}, cfg);
+    CHECK(std::count(out.begin(), out.end(), '\x1b') == 2);
 }

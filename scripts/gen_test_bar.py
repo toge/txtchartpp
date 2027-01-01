@@ -74,7 +74,7 @@ def bar(series, cfg=None):
             row = ' ' * (label_width - len(label)) + label
             color = colors[si % len(colors)] if colors else ''
             bar_str = bar_sym * bar_len(v)
-            if color:
+            if color and bar_str:
                 bar_str = color + bar_str + '\033[0m'
             out_lines.append(row + bar_str)
     return '\n'.join(out_lines)
@@ -198,6 +198,7 @@ hdr = '''/**
  */
 #include <catch2/catch_all.hpp>
 
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -351,6 +352,13 @@ blocks.append('TEST_CASE("縦棒: エラー (min > max)") {\n'
     '    cfg.min = 10.0;\n'
     '    cfg.max = 1.0;\n'
     '    CHECK_THROWS_AS(vbar(std::vector<double>{1, 2, 3}, cfg), std::invalid_argument);\n'
+    '}\n')
+
+blocks.append('TEST_CASE("横棒: ゼロ値に色コードを付与しない") {\n'
+    '    auto cfg = Config{};\n'
+    '    cfg.colors = {red};\n'
+    '    auto const out = bar(std::vector<double>{0, 1}, cfg);\n'
+    '    CHECK(std::count(out.begin(), out.end(), \'\\x1b\') == 2);\n'
     '}\n')
 
 import os

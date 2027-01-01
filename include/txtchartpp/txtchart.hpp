@@ -696,7 +696,10 @@ inline auto bar(std::vector<std::vector<double>> const& series, Config const& cf
                 for (int i = 0; i < len; ++i) {
                     bar_str += cfg.bar_symbol;
                 }
-                out += row + detail::colorize(bar_str, color);
+                out += row;
+                if (!bar_str.empty()) {
+                    out += detail::colorize(bar_str, color);
+                }
             } else {
                 out += std::string(label_width, ' ');
             }
@@ -793,10 +796,13 @@ inline auto bar_block(std::vector<std::vector<double>> const& series, Config con
                 for (int i = 0; i < full; ++i) {
                     bar_str += cfg.bar_symbol;
                 }
-                if (rem != 0) {
-                    bar_str += eighth_blocks[static_cast<std::size_t>(rem) - 1];
+                if (rem > 0) {
+                    bar_str += eighth_blocks[static_cast<std::size_t>(rem - 1)];
                 }
-                out += row + detail::colorize(bar_str, color);
+                out += row;
+                if (!bar_str.empty()) {
+                    out += detail::colorize(bar_str, color);
+                }
             } else {
                 out += std::string(label_width, ' ');
             }

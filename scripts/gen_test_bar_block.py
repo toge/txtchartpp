@@ -82,7 +82,7 @@ def bar_block(series, cfg=None):
             rem = n % 8
             if rem:
                 bar_str += EIGHTH[rem - 1]  # 1/8..7/8 のブロック
-            if color:
+            if color and bar_str:
                 bar_str = color + bar_str + '\033[0m'
             out_lines.append(row + bar_str)
     return '\n'.join(out_lines)
@@ -107,7 +107,7 @@ def vbar_braille(series, cfg=None):
         raise ValueError('The min value cannot exceed the max value.')
     interval = maximum - minimum
 
-    cell_rows = max(int(cfg.get('height', 10)), 1)
+    cell_rows = max(int(round(cfg.get('height', 10))), 1)
     px_rows = cell_rows * 4
 
     def clamp(n):
@@ -247,6 +247,7 @@ hdr = '''/**
  */
 #include <catch2/catch_all.hpp>
 
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -394,6 +395,13 @@ blocks.append('TEST_CASE("点字縦棒: エラー (min > max)") {\n'
     '    cfg.min = 10.0;\n'
     '    cfg.max = 1.0;\n'
     '    CHECK_THROWS_AS(vbar_braille(std::vector<double>{1, 2, 3}, cfg), std::invalid_argument);\n'
+    '}\n')
+
+blocks.append('TEST_CASE("ブロック横棒: ゼロ値に色コードを付与しない") {\n'
+    '    auto cfg = Config{};\n'
+    '    cfg.colors = {red};\n'
+    '    auto const out = bar_block(std::vector<double>{0, 1}, cfg);\n'
+    '    CHECK(std::count(out.begin(), out.end(), \'\\x1b\') == 2);\n'
     '}\n')
 
 blocks.append('TEST_CASE("ブロック横棒: 負値の端数で範囲外アクセスしない") {\n'

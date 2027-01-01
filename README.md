@@ -119,8 +119,8 @@ std::cout << txtchart::vbar(series) << '\n';
 ```
 
 ```
-    4.00 ┤      █      
-    2.50 ┤  █ █ █ █ █  
+    4.00 ┤      █
+    2.50 ┤  █ █ █ █ █
     1.00 ┤█ █ █ █ █ █ █
 ```
 
@@ -142,11 +142,11 @@ std::cout << txtchart::vbar(series, cfg) << '\n';
 
 ```
    40.00 ┤ █
-   34.00 ┤
-   28.00 ┤    █ █
-   22.00 ┤   █   █
-   16.00 ┤
-   10.00 ┤█
+   34.00 ┤ █
+   28.00 ┤ █  █ █
+   22.00 ┤ █ ██ ██
+   16.00 ┤ █ ██ ██
+   10.00 ┤██ █ ██ ██
 ```
 
 棒グラフの棒シンボルは `Config::bar_symbol` (デフォルト `"█"`) で変更できる。
@@ -157,7 +157,7 @@ std::cout << txtchart::vbar(series, cfg) << '\n';
 | ------------ | ------------------------------- | ------------------------ | -------------------------------------------------- |
 | `min`        | `std::optional<double>`         | 未設定 (自動)            | Y 軸の最小値 (クリップ)                            |
 | `max`        | `std::optional<double>`         | 未設定 (自動)            | Y 軸の最大値 (クリップ)                            |
-| `height`     | `std::optional<double>`         | `interval` (= max - min) | グラフの高さ (行数)。`bar()` / `bar_block()` ではバーの最大幅 |
+| `height`     | `std::optional<double>`         | `interval` (`bar` 系は `max(|min|, |max|)`) | グラフの高さ (行数)。`bar()` / `bar_block()` ではバーの最大幅 |
 | `offset`     | `int`                           | 3                        | Y 軸ラベルの左マージン (最小 2)                    |
 | `format`     | `std::string`                   | `"{:8.2f} "`             | Y 軸ラベルの書式 (`std::format` 書式文字列)        |
 | `symbols`    | `std::array<std::string, 10>`   | asciichartpy 互換        | 描画シンボル (ボックス描画文字)                    |
