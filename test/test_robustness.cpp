@@ -225,9 +225,12 @@ TEST_CASE("不変条件: 縦グラフは最大値が最上段・最小値が最�
         auto const top = drawing_area(top_line);
         auto const bottom = drawing_area(bottom_line);
         // 最大値 (右のカテゴリ) は最上行、最小値 (左のカテゴリ) は最下行に描画される
-        CHECK(top.front() == ' ');
+        auto const blank_start = [](std::string const& d) {
+            return !d.empty() && (d.front() == ' ' || d.starts_with("\u2800"));
+        };
+        CHECK(blank_start(top));
         CHECK(top.find_first_not_of(" \u2800") != std::string::npos);
-        CHECK(bottom.front() != ' ');
+        CHECK(!blank_start(bottom));
     }
 
     auto const pb = plot_braille(series, cfg);

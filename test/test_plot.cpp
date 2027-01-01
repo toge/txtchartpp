@@ -289,3 +289,14 @@ TEST_CASE("API: Config::colors は動的生成した文字列を安全に保持�
     CHECK(bar(std::vector<double>{1, 2, 3}, cfg).find("\033[35m") != std::string::npos);
     CHECK(cfg.colors[0] == "\033[35m");
 }
+
+
+TEST_CASE("API: 初期化子リストで単一系列を渡せる") {
+    auto const vec = std::vector<double>{1, 2, 3, 4};
+    CHECK(plot({1.0, 2.0, 3.0, 4.0}) == plot(vec));
+    CHECK(plot_braille({1.0, 2.0, 3.0, 4.0}) == plot_braille(vec));
+    CHECK(bar({1.0, 2.0, 3.0, 4.0}) == bar(vec));
+    CHECK(bar_block({1.0, 2.0, 3.0, 4.0}) == bar_block(vec));
+    CHECK(vbar({1.0, 2.0, 3.0, 4.0}) == vbar(vec));
+    CHECK(vbar_braille({1.0, 2.0, 3.0, 4.0}) == vbar_braille(vec));
+}
