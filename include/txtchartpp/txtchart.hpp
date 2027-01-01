@@ -436,15 +436,24 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     detail::validate_dimension(height, "The effective height must be finite and within range.");
     double const ratio = interval > 0.0 ? height / interval : 1.0;
 
-    int const min2 = static_cast<int>(std::floor(minimum * ratio));
-    int const max2 = static_cast<int>(std::ceil(maximum * ratio));
-    int const rows = max2 - min2;
+    double const scaled_min = minimum * ratio;
+    double const scaled_max = maximum * ratio;
+    constexpr double max_exact = 9007199254740992.0; // 2^53
+    if (!detail::is_number(scaled_min) || !detail::is_number(scaled_max) ||
+        std::abs(scaled_min) > max_exact || std::abs(scaled_max) > max_exact) {
+        TXTCHARTPP_THROW(std::invalid_argument("The chart range is too large for exact scaling."));
+    }
+    double const anchor = std::floor(scaled_min);
+    double const d_rows = std::ceil(scaled_max) - anchor;
+    detail::validate_dimension(d_rows, "The chart height/range overflows.");
+    int const rows = static_cast<int>(d_rows);
 
     auto const clamp = [minimum, maximum](double const n) -> double {
         return std::min(std::max(n, minimum), maximum);
     };
-    auto const scaled = [ratio, min2, &clamp](double const y) -> int {
-        return static_cast<int>(detail::py_round(clamp(y) * ratio) - min2);
+    auto const scaled = [ratio, anchor, d_rows, &clamp](double const y) -> int {
+        double const row = detail::py_round(clamp(y) * ratio) - anchor;
+        return static_cast<int>(std::clamp(row, 0.0, d_rows));
     };
 
     // 幅 = offset + 最長系列の長さ
@@ -458,14 +467,17 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
         std::vector<std::string>(width, " "));
 
     // Y 軸ラベルと軸シンボル
-    for (int y = min2; y <= max2; ++y) {
-        double const label_value = maximum - ((y - min2) * interval / (rows != 0 ? rows : 1));
+    for (int r = 0; r <= rows; ++r) {
+        double const label_value = maximum - (static_cast<double>(r) * interval / (rows != 0 ? rows : 1));
         std::string const label = detail::format_label(cfg.format, label_value);
-        std::size_t const col = static_cast<std::size_t>(
-            std::max(offset - static_cast<int>(label.size()), 0));
-        result[static_cast<std::size_t>(y - min2)][col] = label;
-        result[static_cast<std::size_t>(y - min2)][static_cast<std::size_t>(offset - 1)] =
-            (y == 0) ? symbols[0] : symbols[1];
+        if (!label.empty()) {
+            int const max_col = std::max(offset - 2, 0);
+            std::size_t const col = static_cast<std::size_t>(
+                std::clamp(offset - static_cast<int>(label.size()), 0, max_col));
+            result[static_cast<std::size_t>(r)][col] = label;
+        }
+        result[static_cast<std::size_t>(r)][static_cast<std::size_t>(offset - 1)] =
+            (anchor + static_cast<double>(r) == 0.0) ? symbols[0] : symbols[1];
     }
 
     // 最初の値は Y 軸上に印を付ける

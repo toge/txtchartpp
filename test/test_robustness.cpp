@@ -259,6 +259,39 @@ TEST_CASE("多様なスケール・負値でもクラッシュしない") {
 }
 
 
+TEST_CASE("plot: 2^53 を超えるスケールは std::invalid_argument を送出する") {
+    Config cfg;
+    cfg.height = 10.0;
+    CHECK_THROWS_AS(plot(std::vector<double>{1e16, 1e16 + 1.0}, cfg), std::invalid_argument);
+    CHECK_THROWS_AS(plot(std::vector<double>{1e16, 1e16 + 2.0}, cfg), std::invalid_argument);
+}
+
+TEST_CASE("plot: 大きなオフセットや狭小レンジでもオーバーフローしない") {
+    Config cfg;
+    cfg.height = 10.0;
+    auto const big_offset = plot(std::vector<double>{1e9, 1e9 + 1.0}, cfg);
+    CHECK(count_lines(big_offset) == 11);
+    auto const narrow = plot(std::vector<double>{1.0, 1.0 + 1e-10}, cfg);
+    CHECK(count_lines(narrow) >= 10);
+    CHECK(count_lines(narrow) <= 12);
+}
+
+TEST_CASE("plot: 1 文字ラベルが Y 軸シンボルに上書きされない") {
+    Config cfg;
+    cfg.height = 2.0;
+    cfg.format = "{:.0f}";
+    auto const out = plot(std::vector<double>{1, 2, 3}, cfg);
+    auto const first_line = out.substr(0, out.find('\n'));
+    CHECK(first_line.find('3') != std::string::npos);
+
+    Config empty_cfg;
+    empty_cfg.height = 2.0;
+    empty_cfg.format = "";
+    auto const empty_out = plot(std::vector<double>{1, 2, 3}, empty_cfg);
+    auto const empty_first = empty_out.substr(0, empty_out.find('\n'));
+    CHECK(empty_first.starts_with("  \xe2\x94\xa4 "));
+}
+
 TEST_CASE("既定の高さ・幅が巨大になるデータは std::invalid_argument を送出する") {
     auto const huge = std::vector<double>{0.0, 1e9};
     Config const default_cfg;
