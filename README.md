@@ -194,7 +194,7 @@ txtchartppは `<string>` / `<vector>` 等の hosted ヘッダを必要とする�
 | 方法 | 手順 |
 |---|---|
 | コンパイラフラグ | `-DTXTCHARTPP_WASI_MINIMAL` を付与（`g++ -DTXTCHARTPP_WASI_MINIMAL -I include ...`） |
-| CMake | `-DENABLE_WASI_MINIMAL=ON`（`CMakeLists.txt:17`、`include/txtchartpp/txtchart.hpp:60`） |
+| CMake | `-DENABLE_WASI_MINIMAL=ON`（`include/txtchartpp/txtchart.hpp` のコメント参照） |
 
 `wasm32-wasip1` / `wasm32-emscripten` は WASI/hosted とみなすため自動では有効にならず、WASI 上で WASI_MINIMAL サブセットを検証したい場合は明示的に `-DTXTCHARTPP_WASI_MINIMAL` を付与する。それ以外の `__STDC_HOSTED__ == 0` 環境でも明示的なフラグが必要。clang での WASI ビルド例は `include/txtchartpp/txtchart.hpp` のコメントを参照。
 
