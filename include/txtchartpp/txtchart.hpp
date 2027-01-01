@@ -26,7 +26,7 @@
  * 従来どおりコンパイルエラーになる。
  * wasm32-wasip1 / wasm32-emscripten は WASI/hosted とみなすため自動では
  * 有効にならず、WASI 上で最小構成を検証する場合は手動で
- * `-DTXTCHARTPP_WASI_MINIMAL` を指定する。本ライブラリの WASI 対応は
+ * `-DTXTCHARTPP_WASI_MINIMAL=1` を指定する。本ライブラリの WASI 対応は
  * wasi-sdk sysroot を用いた wasm32-wasip1 でのビルドを想定
  * (wasm3, wasmedge 等で実行可能)。
  *
@@ -48,7 +48,7 @@
  * コンパイル時評価では従来どおりコンパイルエラーになり、実行時は std::abort() する。
  * これにより -fno-exceptions でもライブラリ全体がビルドできる。
  */
-#if !TXTCHARTPP_WASI_MINIMAL
+#if !(TXTCHARTPP_WASI_MINIMAL + 0)
 #  include <stdexcept>
 #  define TXTCHARTPP_THROW(expr) throw expr
 #else
@@ -73,7 +73,7 @@ namespace txtchart::detail {
 #include <tuple>
 #include <utility>
 #include <vector>
-#if !TXTCHARTPP_WASI_MINIMAL
+#if !(TXTCHARTPP_WASI_MINIMAL + 0)
 #  include <format>
 #endif
 
@@ -312,7 +312,7 @@ struct BrailleGrid {
  * std::to_chars (fixed, 小数 2 桁) による既定書式 ("{:8.2f} " 相当) で生成する。
  */
 [[nodiscard]] inline auto format_label(std::string const& format, double const v) -> std::string {
-#if TXTCHARTPP_WASI_MINIMAL
+#if (TXTCHARTPP_WASI_MINIMAL + 0)
     (void)format;
     char buf[320];
     auto const res = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed, 2);
