@@ -9,7 +9,11 @@ target_compile_options(smoke_wasi_minimal PRIVATE ${TXTCHARTPP_WARNING_FLAGS})
 target_link_libraries(smoke_wasi_minimal PRIVATE txtchartpp::txtchartpp)
 target_compile_definitions(smoke_wasi_minimal PRIVATE TXTCHARTPP_WASI_MINIMAL=1)
 # WASI_MINIMAL の契約 (例外なしでビルド可能) を hosted でも検証する
-target_compile_options(smoke_wasi_minimal PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-exceptions>)
+target_compile_options(smoke_wasi_minimal PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/EHs-c->
+    $<$<CXX_COMPILER_ID:MSVC>:/D_HAS_EXCEPTIONS=0>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-exceptions>
+)
 add_test(NAME smoke_wasi_minimal COMMAND smoke_wasi_minimal)
 
 if(ENABLE_WASI_MINIMAL)
