@@ -259,6 +259,16 @@ TEST_CASE("多様なスケール・負値でもクラッシュしない") {
 }
 
 
+TEST_CASE("detail::py_round は半整数の近傍を Python の round と同様に丸める") {
+    CHECK(detail::py_round(2.5) == 2.0);
+    CHECK(detail::py_round(3.5) == 4.0);
+    CHECK(detail::py_round(-2.5) == -2.0);
+    CHECK(detail::py_round(-3.5) == -4.0);
+    CHECK(detail::py_round(2.5 + 1e-13) == 3.0);
+    CHECK(detail::py_round(2.5 - 1e-13) == 2.0);
+    CHECK(detail::py_round(-2.5 - 1e-13) == -3.0);
+}
+
 TEST_CASE("既定の高さ・幅が巨大になるデータは std::invalid_argument を送出する") {
     auto const huge = std::vector<double>{0.0, 1e9};
     Config const default_cfg;
