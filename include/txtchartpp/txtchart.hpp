@@ -129,7 +129,7 @@ struct Config {
     std::optional<double> height;
     /** @brief Y 軸ラベルの左マージン (最小 2) */
     int offset = 3;
-    /** @brief Y 軸ラベルの書式。std::format の書式文字列 (FREESTANDING モードでは無視され固定書式になる) */
+    /** @brief Y 軸ラベルの書式。std::format の書式文字列 (TXTCHARTPP_WASI_MINIMAL モードでは無視され固定書式になる) */
     std::string format = "{:8.2f} ";
     /**
      * @brief 描画シンボル (asciichartpy の default_symbols と互換)
@@ -929,7 +929,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 }
 
 /**
- * @brief 単一系列を水平棒グラフに描画する (Braille)
+ * @brief 単一系列を水平棒グラフに描画する (ブロック要素 1/8 セル解像度)
  * @param series 値の列 (NaN で欠損を表せる)
  * @param cfg    描画設定
  * @return グラフ文字列。空系列や全 NaN なら空文字列
