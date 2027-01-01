@@ -762,7 +762,10 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     // カテゴリごとに系列分の行を積み重ねる
     std::string out;
     {
-        std::size_t const max_bar_chars = static_cast<std::size_t>(std::ceil(max_width)) + 1;
+        std::size_t const max_bar_chars =
+            (max_abs <= 0.0 || max_width <= 0.0)
+                ? 0
+                : static_cast<std::size_t>(std::ceil(max_width)) + 1;
         std::size_t const color_bytes = cfg.colors.empty() ? 0 : 16;
         out.reserve(categories * series.size() *
             (label_width + max_bar_chars * cfg.bar_symbol.size() + color_bytes + 1));
@@ -880,7 +883,10 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     // カテゴリごとに系列分の行を積み重ねる
     std::string out;
     {
-        std::size_t const max_bar_chars = static_cast<std::size_t>(std::ceil(max_width)) + 1;
+        std::size_t const max_bar_chars =
+            (max_abs <= 0.0 || max_width <= 0.0)
+                ? 0
+                : static_cast<std::size_t>(std::ceil(max_width)) + 1;
         std::size_t const color_bytes = cfg.colors.empty() ? 0 : 16;
         out.reserve(categories * series.size() *
             (label_width + max_bar_chars * cfg.bar_symbol.size() + color_bytes + 1));

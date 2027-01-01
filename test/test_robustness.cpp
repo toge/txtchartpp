@@ -309,6 +309,7 @@ TEST_CASE("bar_block: INT_MAX/8 を超える幅は std::invalid_argument を送�
     CHECK_THROWS_AS(bar_block(std::vector<double>{1.0}, cfg), std::invalid_argument);
     cfg.height = static_cast<double>(std::numeric_limits<int>::max() / 8);
     CHECK_NOTHROW(bar_block(std::vector<double>{0.0}, cfg));
+    CHECK_NOTHROW(bar(std::vector<double>{0.0}, cfg));
 }
 
 TEST_CASE("既定の高さ・幅が巨大になるデータは std::invalid_argument を送出する") {
