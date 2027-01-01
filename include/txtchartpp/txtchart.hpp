@@ -526,8 +526,13 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
     // 各行を結合し、末尾の空白を除去する
     std::string out;
-    std::size_t const cell_bytes = cfg.colors.empty() ? 4 : 16;
-    out.reserve(static_cast<std::size_t>(rows + 1) * width * cell_bytes);
+    std::size_t estimated_size = result.size();
+    for (auto const& row : result) {
+        for (auto const& cell : row) {
+            estimated_size += cell.size();
+        }
+    }
+    out.reserve(estimated_size);
     for (std::size_t r = 0; r < result.size(); ++r) {
         std::string line;
         for (auto const& cell : result[r]) {
@@ -741,8 +746,9 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     std::string out;
     {
         std::size_t const max_bar_chars = static_cast<std::size_t>(std::ceil(max_width)) + 1;
-        std::size_t const bar_bytes = cfg.bar_symbol.size() + (cfg.colors.empty() ? 0 : 16);
-        out.reserve(categories * series.size() * (label_width + max_bar_chars * bar_bytes + 1));
+        std::size_t const color_bytes = cfg.colors.empty() ? 0 : 16;
+        out.reserve(categories * series.size() *
+            (label_width + max_bar_chars * cfg.bar_symbol.size() + color_bytes + 1));
     }
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
@@ -857,8 +863,9 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     std::string out;
     {
         std::size_t const max_bar_chars = static_cast<std::size_t>(std::ceil(max_width)) + 1;
-        std::size_t const bar_bytes = cfg.bar_symbol.size() + (cfg.colors.empty() ? 0 : 16);
-        out.reserve(categories * series.size() * (label_width + max_bar_chars * bar_bytes + 1));
+        std::size_t const color_bytes = cfg.colors.empty() ? 0 : 16;
+        out.reserve(categories * series.size() *
+            (label_width + max_bar_chars * cfg.bar_symbol.size() + color_bytes + 1));
     }
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
