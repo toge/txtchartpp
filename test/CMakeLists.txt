@@ -21,6 +21,12 @@ if(ENABLE_WASI_MINIMAL)
   return()
 endif()
 
+add_executable(test_wasi_minimal_zero test_wasi_minimal_zero.cpp)
+target_compile_options(test_wasi_minimal_zero PRIVATE ${TXTCHARTPP_WARNING_FLAGS})
+target_link_libraries(test_wasi_minimal_zero PRIVATE txtchartpp::txtchartpp)
+target_compile_definitions(test_wasi_minimal_zero PRIVATE TXTCHARTPP_WASI_MINIMAL=0)
+add_test(NAME test_wasi_minimal_zero COMMAND test_wasi_minimal_zero)
+
 find_package(Catch2 REQUIRED CONFIG)
 include(Catch)
 

@@ -18,7 +18,7 @@
 /**
  * @brief WASI Minimal モード設定。
  *
- * TXTCHARTPP_WASI_MINIMAL が定義されると、ライブラリ内の全ての例外送出
+ * TXTCHARTPP_WASI_MINIMAL が 1 のとき、ライブラリ内の全ての例外送出
  * (TXTCHARTPP_THROW) が std::abort() に置き換わり、-fno-exceptions でも
  * ビルドできる「例外なしモード」になる。hosted 専用の <format> も使わず
  * std::to_chars ベースの固定書式 ("{:8.2f} " 相当) で Y 軸ラベルを生成する
@@ -26,7 +26,7 @@
  * 従来どおりコンパイルエラーになる。
  * wasm32-wasip1 / wasm32-emscripten は WASI/hosted とみなすため自動では
  * 有効にならず、WASI 上で最小構成を検証する場合は手動で
- * `-DTXTCHARTPP_WASI_MINIMAL` を指定する。本ライブラリの WASI 対応は
+ * `-DTXTCHARTPP_WASI_MINIMAL=1` を指定する。本ライブラリの WASI 対応は
  * wasi-sdk sysroot を用いた wasm32-wasip1 でのビルドを想定
  * (wasm3, wasmedge 等で実行可能)。
  *
@@ -36,16 +36,19 @@
 #if !defined(TXTCHARTPP_WASI_MINIMAL) && defined(__wasm__) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
 #  define TXTCHARTPP_WASI_MINIMAL 1
 #endif
+#ifndef TXTCHARTPP_WASI_MINIMAL
+#  define TXTCHARTPP_WASI_MINIMAL 0
+#endif
 
 /**
  * @brief 例外送出の統一マクロ。
  *
- * hosted (既定) では `throw expr` に展開する。TXTCHARTPP_WASI_MINIMAL 定義時は
+ * hosted (既定) では `throw expr` に展開する。TXTCHARTPP_WASI_MINIMAL=1 のときは
  * expr を評価せず `detail::fail()` を呼ぶ。fail() は非 constexpr のため
  * コンパイル時評価では従来どおりコンパイルエラーになり、実行時は std::abort() する。
  * これにより -fno-exceptions でもライブラリ全体がビルドできる。
  */
-#ifndef TXTCHARTPP_WASI_MINIMAL
+#if !(TXTCHARTPP_WASI_MINIMAL + 0)
 #  include <stdexcept>
 #  define TXTCHARTPP_THROW(expr) throw expr
 #else
@@ -70,8 +73,7 @@ namespace txtchart::detail {
 #include <tuple>
 #include <utility>
 #include <vector>
-#if defined(TXTCHARTPP_WASI_MINIMAL)
-#else
+#if !(TXTCHARTPP_WASI_MINIMAL + 0)
 #  include <format>
 #endif
 
@@ -127,7 +129,7 @@ struct Config {
     std::optional<double> height;
     /** @brief Y 軸ラベルの左マージン (最小 2) */
     int offset = 3;
-    /** @brief Y 軸ラベルの書式。std::format の書式文字列 (FREESTANDING モードでは無視され固定書式になる) */
+    /** @brief Y 軸ラベルの書式。std::format の書式文字列 (TXTCHARTPP_WASI_MINIMAL モードでは無視され固定書式になる) */
     std::string format = "{:8.2f} ";
     /**
      * @brief 描画シンボル (asciichartpy の default_symbols と互換)
@@ -309,9 +311,9 @@ struct BrailleGrid {
  * std::to_chars (fixed, 小数 2 桁) による既定書式 ("{:8.2f} " 相当) で生成する。
  */
 [[nodiscard]] inline auto format_label(std::string const& format, double const v) -> std::string {
-#if defined(TXTCHARTPP_WASI_MINIMAL)
+#if (TXTCHARTPP_WASI_MINIMAL + 0)
     (void)format;
-    char buf[40];
+    char buf[320];
     auto const res = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed, 2);
     if (res.ec != std::errc{}) {
         // 巨大値などでバッファに入らない場合は既定幅の空欄で代替
@@ -332,20 +334,23 @@ struct BrailleGrid {
 #endif
 }
 
-/** @brief 全系列の数値でフォーマットしたラベルの最大幅 */
-[[nodiscard]] inline auto max_label_width(SeriesView const series,
-                                          std::string const& format) -> std::size_t {
-    std::size_t label_width = 0;
-    for (auto const& s : series) {
-        for (double const v : s) {
-            if (!is_number(v)) {
-                continue;
+/** @brief 全データ点のラベルを事前にフォーマットし、最大幅とともに返す */
+[[nodiscard]] inline auto format_labels(SeriesView const series, std::size_t const categories,
+                                        std::string const& format)
+    -> std::pair<std::vector<std::string>, std::size_t> {
+    std::vector<std::string> labels(categories * series.size());
+    std::size_t max_width = 0;
+    for (std::size_t c = 0; c < categories; ++c) {
+        for (std::size_t si = 0; si < series.size(); ++si) {
+            auto const& s = series[si];
+            if (c < s.size() && is_number(s[c])) {
+                auto& lbl = labels[c * series.size() + si];
+                lbl = format_label(format, s[c]);
+                max_width = std::max(max_width, lbl.size());
             }
-            std::string const label = format_label(format, v);
-            label_width = std::max(label_width, label.size());
         }
     }
-    return label_width;
+    return {std::move(labels), max_width};
 }
 
 /** @brief Y 軸ラベル用オフセットの下限を保証する */
@@ -435,15 +440,24 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     detail::validate_dimension(height, "The effective height must be finite and within range.");
     double const ratio = interval > 0.0 ? height / interval : 1.0;
 
-    int const min2 = static_cast<int>(std::floor(minimum * ratio));
-    int const max2 = static_cast<int>(std::ceil(maximum * ratio));
-    int const rows = max2 - min2;
+    double const scaled_min = minimum * ratio;
+    double const scaled_max = maximum * ratio;
+    constexpr double max_exact = 9007199254740992.0; // 2^53
+    if (!detail::is_number(scaled_min) || !detail::is_number(scaled_max) ||
+        std::abs(scaled_min) > max_exact || std::abs(scaled_max) > max_exact) {
+        TXTCHARTPP_THROW(std::invalid_argument("The chart range is too large for exact scaling."));
+    }
+    double const anchor = std::floor(scaled_min);
+    double const d_rows = std::ceil(scaled_max) - anchor;
+    detail::validate_dimension(d_rows, "The chart height/range overflows.");
+    int const rows = static_cast<int>(d_rows);
 
     auto const clamp = [minimum, maximum](double const n) -> double {
         return std::min(std::max(n, minimum), maximum);
     };
-    auto const scaled = [ratio, min2, &clamp](double const y) -> int {
-        return static_cast<int>(detail::py_round(clamp(y) * ratio) - min2);
+    auto const scaled = [ratio, anchor, d_rows, &clamp](double const y) -> int {
+        double const row = detail::py_round(clamp(y) * ratio) - anchor;
+        return static_cast<int>(std::clamp(row, 0.0, d_rows));
     };
 
     // 幅 = offset + 最長系列の長さ
@@ -457,14 +471,17 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
         std::vector<std::string>(width, " "));
 
     // Y 軸ラベルと軸シンボル
-    for (int y = min2; y <= max2; ++y) {
-        double const label_value = maximum - ((y - min2) * interval / (rows != 0 ? rows : 1));
+    for (int r = 0; r <= rows; ++r) {
+        double const label_value = maximum - (static_cast<double>(r) * interval / (rows != 0 ? rows : 1));
         std::string const label = detail::format_label(cfg.format, label_value);
-        std::size_t const col = static_cast<std::size_t>(
-            std::max(offset - static_cast<int>(label.size()), 0));
-        result[static_cast<std::size_t>(y - min2)][col] = label;
-        result[static_cast<std::size_t>(y - min2)][static_cast<std::size_t>(offset - 1)] =
-            (y == 0) ? symbols[0] : symbols[1];
+        if (!label.empty()) {
+            int const max_col = std::max(offset - 2, 0);
+            std::size_t const col = static_cast<std::size_t>(
+                std::clamp(offset - static_cast<int>(label.size()), 0, max_col));
+            result[static_cast<std::size_t>(r)][col] = label;
+        }
+        result[static_cast<std::size_t>(r)][static_cast<std::size_t>(offset - 1)] =
+            (anchor + static_cast<double>(r) == 0.0) ? symbols[0] : symbols[1];
     }
 
     // 最初の値は Y 軸上に印を付ける
@@ -525,6 +542,13 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
     // 各行を結合し、末尾の空白を除去する
     std::string out;
+    std::size_t estimated_size = result.size();
+    for (auto const& row : result) {
+        for (auto const& cell : row) {
+            estimated_size += cell.size();
+        }
+    }
+    out.reserve(estimated_size);
     for (std::size_t r = 0; r < result.size(); ++r) {
         std::string line;
         for (auto const& cell : result[r]) {
@@ -635,14 +659,14 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             if (ys[i] < 0) {
                 continue;
             }
-            grid.set_pixel(static_cast<int>(i), ys[i], color);
             if (i + 1 < s.size() && ys[i + 1] >= 0) {
                 int const lo = std::min(ys[i], ys[i + 1]);
                 int const hi = std::max(ys[i], ys[i + 1]);
                 for (int y = lo; y <= hi; ++y) {
                     grid.set_pixel(static_cast<int>(i), y, color);
                 }
-                grid.set_pixel(static_cast<int>(i + 1), ys[i + 1], color);
+            } else {
+                grid.set_pixel(static_cast<int>(i), ys[i], color);
             }
         }
     }
@@ -659,6 +683,9 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     }
 
     std::string out;
+    std::size_t const cell_bytes = 3 + (cfg.colors.empty() ? 0 : 16);
+    out.reserve(static_cast<std::size_t>(cell_rows) *
+        (static_cast<std::size_t>(offset) + 16 + static_cast<std::size_t>(cell_cols) * cell_bytes));
     for (int i = 0; i < cell_rows; ++i) {
         double const label_value = (cell_rows > 1)
             ? maximum - (i * interval / (cell_rows - 1))
@@ -714,8 +741,8 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     // カテゴリ数 (全系列の最大長)
     std::size_t const categories = detail::max_categories(series);
 
-    // ラベルの最大幅
-    std::size_t label_width = detail::max_label_width(series, cfg.format);
+    // ラベルを 1 回だけフォーマットし、最大幅を求める
+    auto [labels, label_width] = detail::format_labels(series, categories, cfg.format);
     label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
 
     // バーの長さ (文字数)。ゼロを基準に絶対値を最大長へ比例配分する。
@@ -733,6 +760,12 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
     // カテゴリごとに系列分の行を積み重ねる
     std::string out;
+    {
+        std::size_t const max_bar_chars = static_cast<std::size_t>(std::ceil(max_width)) + 1;
+        std::size_t const color_bytes = cfg.colors.empty() ? 0 : 16;
+        out.reserve(categories * series.size() *
+            (label_width + max_bar_chars * cfg.bar_symbol.size() + color_bytes + 1));
+    }
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
         for (std::size_t si = 0; si < series.size(); ++si) {
@@ -744,7 +777,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             double const v = (c < s.size()) ? s[c] : std::numeric_limits<double>::quiet_NaN();
             std::string row;
             if (detail::is_number(v)) {
-                std::string const label = detail::format_label(cfg.format, v);
+                std::string const& label = labels[c * series.size() + si];
                 row += std::string(label_width - label.size(), ' ') + label;
                 std::string_view const color = cfg.colors.empty() ? std::string_view{}
                                                                   : cfg.colors[si % cfg.colors.size()];
@@ -822,8 +855,8 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     // カテゴリ数 (全系列の最大長)
     std::size_t const categories = detail::max_categories(series);
 
-    // ラベルの最大幅
-    std::size_t label_width = detail::max_label_width(series, cfg.format);
+    // ラベルを 1 回だけフォーマットし、最大幅を求める
+    auto [labels, label_width] = detail::format_labels(series, categories, cfg.format);
     label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
 
     // バーの長さ (1/8 セル単位)。ブロック要素 (U+258F..U+2588) は 1 セルを 8 段階に分割できる。
@@ -844,6 +877,12 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
     // カテゴリごとに系列分の行を積み重ねる
     std::string out;
+    {
+        std::size_t const max_bar_chars = static_cast<std::size_t>(std::ceil(max_width)) + 1;
+        std::size_t const color_bytes = cfg.colors.empty() ? 0 : 16;
+        out.reserve(categories * series.size() *
+            (label_width + max_bar_chars * cfg.bar_symbol.size() + color_bytes + 1));
+    }
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
         for (std::size_t si = 0; si < series.size(); ++si) {
@@ -855,7 +894,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             double const v = (c < s.size()) ? s[c] : std::numeric_limits<double>::quiet_NaN();
             std::string row;
             if (detail::is_number(v)) {
-                std::string const label = detail::format_label(cfg.format, v);
+                std::string const& label = labels[c * series.size() + si];
                 row += std::string(label_width - label.size(), ' ') + label;
                 std::string_view const color = cfg.colors.empty() ? std::string_view{}
                                                                   : cfg.colors[si % cfg.colors.size()];
@@ -889,7 +928,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 }
 
 /**
- * @brief 単一系列を水平棒グラフに描画する (Braille)
+ * @brief 単一系列を水平棒グラフに描画する (ブロック要素 1/8 セル解像度)
  * @param series 値の列 (NaN で欠損を表せる)
  * @param cfg    描画設定
  * @return グラフ文字列。空系列や全 NaN なら空文字列
@@ -956,6 +995,12 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
     // 出力を組み立てる (上から下)
     std::string out;
+    {
+        std::size_t const axis_bytes = static_cast<std::size_t>(detail::effective_offset(cfg.offset)) + 24;
+        std::size_t const bar_bytes = cfg.bar_symbol.size() + (cfg.colors.empty() ? 0 : 16) + 1;
+        out.reserve(static_cast<std::size_t>(rows) *
+            (axis_bytes + categories * series.size() * bar_bytes));
+    }
     for (int r = 0; r < rows; ++r) {
         if (r != 0) {
             out += '\n';
@@ -1068,8 +1113,9 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
     // カテゴリ数 (全系列の最大長)
     std::size_t const categories = detail::max_categories(series);
-    // グリッドのピクセル列数 = 各カテゴリ (系列数×2 + 間隔1)
-    int const cell_cols = static_cast<int>((categories * (series.size() * 2 + 1) + 1) / 2);
+    // グリッドのピクセル列数 = 各カテゴリ (系列数×2) + カテゴリ間間隔 (categories - 1)
+    std::size_t const px_cols = categories > 0 ? categories * (series.size() * 2 + 1) - 1 : 0;
+    int const cell_cols = static_cast<int>((px_cols + 1) / 2);
 
     detail::BrailleGrid grid{cell_rows, cell_cols};
 
@@ -1100,6 +1146,9 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     int const zero_line = has_zero ? (cell_rows - 1 - zero_py / 4) : -1;
 
     std::string out;
+    std::size_t const cell_bytes = 3 + (cfg.colors.empty() ? 0 : 16);
+    out.reserve(static_cast<std::size_t>(cell_rows) *
+        (static_cast<std::size_t>(offset) + 16 + static_cast<std::size_t>(cell_cols) * cell_bytes));
     for (int i = 0; i < cell_rows; ++i) {
         double const label_value = (cell_rows > 1)
             ? maximum - (i * interval / (cell_rows - 1))
@@ -1168,5 +1217,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 }
 
 } // namespace txtchart
+
+#undef TXTCHARTPP_THROW
 
 #endif // TXTCHARTPP_TXT_CHART_HPP
