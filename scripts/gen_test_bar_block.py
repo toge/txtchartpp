@@ -48,7 +48,7 @@ def bar_block(series, cfg=None):
     offset = cfg.get('offset', 3)
     bar_sym = cfg.get('bar_symbol', '█')
     max_abs = max(abs(minimum), abs(maximum))
-    height = cfg.get('height', max_abs)
+    height = cfg.get('height', max(max_abs, 1.0))
     colors = cfg.get('colors', [])
 
     # ラベルの最大幅
@@ -107,7 +107,8 @@ def vbar_braille(series, cfg=None):
         raise ValueError('The min value cannot exceed the max value.')
     interval = maximum - minimum
 
-    cell_rows = max(int(round(cfg.get('height', 10))), 1)
+    raw_height = cfg.get('height', 10)
+    cell_rows = max(int(raw_height + 0.5) if raw_height >= 0 else int(raw_height - 0.5), 1)
     px_rows = cell_rows * 4
 
     def clamp(n):
@@ -233,6 +234,9 @@ cases = [
     ("bvbar_nan",    vbar_braille([1, 2, nanv, 4])),
     ("bvbar_flat",   vbar_braille([2.0, 2.0, 2.0])),
     ("bvbar_colors", vbar_braille([[10, 20, 30], [40, 30, 20]], {'height': 4, 'colors': [red, blue]})),
+    ("bbar_small",  bar_block([0.4])),
+    ("bvbar_neg_only", vbar_braille([-3, -2, -1])),
+    ("bvbar_round_half", vbar_braille([1, 2, 3, 4], {'height': 2.5})),
 ]
 
 hdr = '''/**
@@ -412,6 +416,23 @@ blocks.append('TEST_CASE("ブロック横棒: 負値の端数で範囲外アク�
     '    CHECK(!out.empty());\n'
     '    CHECK(out.find("\\xe2\\x96\\x8e") != std::string::npos);\n'
     '}\n')
+
+add_case("ブロック横棒: 小さい最大値でも自動幅を 1 セル以上にする",
+    '    auto const series = std::vector<double>{0.4};\n',
+    cpp_literal('bbar_small', cases[13][1]),
+    'bar_block(series) == expected_bbar_small')
+
+add_case("点字縦棒: 負のみ",
+    '    auto const series = std::vector<double>{-3, -2, -1};\n',
+    cpp_literal('bvbar_neg_only', cases[14][1]),
+    'vbar_braille(series) == expected_bvbar_neg_only')
+
+add_case("点字縦棒: height の四捨五入は half away from zero",
+    '    auto const series = std::vector<double>{1, 2, 3, 4};\n'
+    '    auto cfg = Config{};\n'
+    '    cfg.height = 2.5;\n',
+    cpp_literal('bvbar_round_half', cases[15][1]),
+    'vbar_braille(series, cfg) == expected_bvbar_round_half')
 
 import os
 out = hdr + '\n'.join(blocks)

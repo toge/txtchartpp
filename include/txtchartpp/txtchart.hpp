@@ -722,7 +722,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     // バーの長さ (文字数)。ゼロを基準に絶対値を最大長へ比例配分する。
     // 範囲外はクランプし、負値は絶対値の長さで描画する (符号はラベルで示す)。
     double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
-    double const max_width = cfg.height.value_or(max_abs);
+    double const max_width = cfg.height.value_or(std::max(max_abs, 1.0));
     detail::validate_dimension(max_width, "The effective bar width must be finite and within range.");
     auto const bar_len = [&](double const v) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
@@ -833,7 +833,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
         "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█",
     };
     double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
-    double const max_width = cfg.height.value_or(max_abs);
+    double const max_width = cfg.height.value_or(std::max(max_abs, 1.0));
     detail::validate_dimension(max_width, "The effective bar width must be finite and within range.");
     auto const eighth_len = [&](double const v) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
