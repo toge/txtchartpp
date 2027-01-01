@@ -129,6 +129,10 @@ TEST_CASE("Config の異常値は std::invalid_argument を送出する") {
     cfg = Config{};
     cfg.height = inf_value;
     check_all_throw(series, multi, cfg);
+
+    cfg = Config{};
+    cfg.height = 1e20;
+    check_all_throw(series, multi, cfg);
 }
 
 TEST_CASE("BrailleGrid: 負座標は無視され色配列も確保しない") {
@@ -198,19 +202,40 @@ TEST_CASE("不変条件: 高さ設定と出力行数") {
 }
 
 TEST_CASE("不変条件: 縦グラフは最大値が最上段・最小値が最下段") {
-    auto const series = std::vector<double>{1, 2, 3, 4};
+    auto const series = std::vector<double>{1, 4};
     Config cfg;
     cfg.height = 4.0;
-    for (std::string const& s : {plot_braille(series, cfg), vbar(series, cfg), vbar_braille(series, cfg)}) {
+    auto const drawing_area = [](std::string const& line) {
+        auto const axis = line.find_first_of("┤┼");
+        REQUIRE(axis != std::string::npos);
+        return line.substr(axis + std::string("┤").size());
+    };
+    auto const top_bottom = [&](std::string const& s) {
         auto const first_nl = s.find('\n');
         auto const last_nl = s.rfind('\n');
         REQUIRE(first_nl != std::string::npos);
         REQUIRE(last_nl != std::string::npos);
-        auto const top = s.substr(0, first_nl);
-        auto const bottom = s.substr(last_nl + 1);
-        CHECK(top.find("4.00") != std::string::npos);
-        CHECK(bottom.find("1.00") != std::string::npos);
+        return std::pair{s.substr(0, first_nl), s.substr(last_nl + 1)};
+    };
+
+    for (std::string const& s : {vbar(series, cfg), vbar_braille(series, cfg)}) {
+        auto const [top_line, bottom_line] = top_bottom(s);
+        CHECK(top_line.find("4.00") != std::string::npos);
+        CHECK(bottom_line.find("1.00") != std::string::npos);
+        auto const top = drawing_area(top_line);
+        auto const bottom = drawing_area(bottom_line);
+        // 最大値 (右のカテゴリ) は最上行、最小値 (左のカテゴリ) は最下行に描画される
+        CHECK(top.front() == ' ');
+        CHECK(top.find_first_not_of(" \u2800") != std::string::npos);
+        CHECK(bottom.front() != ' ');
     }
+
+    auto const pb = plot_braille(series, cfg);
+    auto const [pb_top, pb_bottom] = top_bottom(pb);
+    CHECK(pb_top.find("4.00") != std::string::npos);
+    CHECK(pb_bottom.find("1.00") != std::string::npos);
+    CHECK(drawing_area(pb_top).find("\u2800") == std::string::npos);
+    CHECK(drawing_area(pb_bottom).find("\u2800") == std::string::npos);
 }
 
 TEST_CASE("多様なスケール・負値でもクラッシュしない") {

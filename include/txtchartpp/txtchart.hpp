@@ -61,6 +61,7 @@ namespace txtchart::detail {
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <span>
@@ -77,24 +78,44 @@ namespace txtchart::detail {
 namespace txtchart {
 
 /** @brief ANSI 色コード定数 (asciichartpy のモジュール定数と互換) */
-inline constexpr char const* black      = "\033[30m";
-inline constexpr char const* red        = "\033[31m";
-inline constexpr char const* green      = "\033[32m";
-inline constexpr char const* yellow     = "\033[33m";
-inline constexpr char const* blue       = "\033[34m";
-inline constexpr char const* magenta    = "\033[35m";
-inline constexpr char const* cyan       = "\033[36m";
-inline constexpr char const* lightgray  = "\033[37m";
-inline constexpr char const* default_   = "\033[39m";
-inline constexpr char const* darkgray   = "\033[90m";
-inline constexpr char const* lightred   = "\033[91m";
-inline constexpr char const* lightgreen = "\033[92m";
-inline constexpr char const* lightyellow = "\033[93m";
-inline constexpr char const* lightblue  = "\033[94m";
-inline constexpr char const* lightmagenta = "\033[95m";
-inline constexpr char const* lightcyan  = "\033[96m";
-inline constexpr char const* white      = "\033[97m";
-inline constexpr char const* reset      = "\033[0m";
+inline constexpr std::string_view black      = "\033[30m";
+inline constexpr std::string_view red        = "\033[31m";
+inline constexpr std::string_view green      = "\033[32m";
+inline constexpr std::string_view yellow     = "\033[33m";
+inline constexpr std::string_view blue       = "\033[34m";
+inline constexpr std::string_view magenta    = "\033[35m";
+inline constexpr std::string_view cyan       = "\033[36m";
+inline constexpr std::string_view lightgray  = "\033[37m";
+inline constexpr std::string_view default_   = "\033[39m";
+inline constexpr std::string_view darkgray   = "\033[90m";
+inline constexpr std::string_view lightred   = "\033[91m";
+inline constexpr std::string_view lightgreen = "\033[92m";
+inline constexpr std::string_view lightyellow = "\033[93m";
+inline constexpr std::string_view lightblue  = "\033[94m";
+inline constexpr std::string_view lightmagenta = "\033[95m";
+inline constexpr std::string_view lightcyan  = "\033[96m";
+inline constexpr std::string_view white      = "\033[97m";
+inline constexpr std::string_view reset      = "\033[0m";
+
+/** @brief 色コードリスト。文字列はコピーして保持し、string_view 定数からも初期化できる */
+struct ColorList : std::vector<std::string> {
+    using std::vector<std::string>::vector;
+    ColorList() = default;
+    ColorList(std::initializer_list<std::string_view> init) {
+        reserve(init.size());
+        for (auto const c : init) {
+            emplace_back(c);
+        }
+    }
+    auto operator=(std::initializer_list<std::string_view> init) -> ColorList& {
+        clear();
+        reserve(init.size());
+        for (auto const c : init) {
+            emplace_back(c);
+        }
+        return *this;
+    }
+};
 
 /** @brief グラフ描画設定 */
 struct Config {
@@ -120,7 +141,7 @@ struct Config {
     /** @brief 棒グラフのバー描画シンボル (bar() / bar_block() で使用) */
     std::string bar_symbol = "█";
     /** @brief 系列ごとの ANSI 色コード。空なら色なし (動的生成した色文字列も安全に保持) */
-    std::vector<std::string> colors;
+    ColorList colors;
 };
 
 namespace detail {
@@ -176,32 +197,6 @@ inline auto py_round(double const x) noexcept -> double {
     return {minimum, maximum};
 }
 
-/** @brief コードポイントを UTF-8 バイト列にエンコードする */
-[[nodiscard]] inline auto utf8_encode(char32_t const cp) -> std::string {
-    if (cp < 0x80) {
-        return std::string{static_cast<char>(cp)};
-    }
-    if (cp < 0x800) {
-        return std::string{
-            static_cast<char>(0xC0 | (cp >> 6)),
-            static_cast<char>(0x80 | (cp & 0x3F)),
-        };
-    }
-    if (cp < 0x10000) {
-        return std::string{
-            static_cast<char>(0xE0 | (cp >> 12)),
-            static_cast<char>(0x80 | ((cp >> 6) & 0x3F)),
-            static_cast<char>(0x80 | (cp & 0x3F)),
-        };
-    }
-    return std::string{
-        static_cast<char>(0xF0 | (cp >> 18)),
-        static_cast<char>(0x80 | ((cp >> 12) & 0x3F)),
-        static_cast<char>(0x80 | ((cp >> 6) & 0x3F)),
-        static_cast<char>(0x80 | (cp & 0x3F)),
-    };
-}
-
 /** @brief Braille セル内のドット位置 (0=左上, 1=左2, 2=左3, 3=左4, 4=右上, 5=右2, 6=右3, 7=右4) → ビット */
 constexpr std::array<int, 8> braille_dot_bits = {
     0x01, 0x02, 0x04, 0x40,
@@ -219,7 +214,8 @@ struct BrailleGrid {
     std::vector<std::string_view> cell_colors; // セルごとの色 (空なら色なし)
 
     BrailleGrid(int const rows, int const cols)
-        : cell_rows(rows), cell_cols(cols), cells(static_cast<std::size_t>(rows * cols), 0) {}
+        : cell_rows(rows), cell_cols(cols),
+          cells(static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols), 0) {}
 
     /** @brief ピクセル座標 (px, py) にドットを立てる。範囲外は無視 */
     void set_pixel(int const px, int const py) noexcept {
@@ -261,17 +257,26 @@ struct BrailleGrid {
 
     /** @brief 指定したセル行 (cy) を UTF-8 の Braille 文字列に組み立てる */
     [[nodiscard]] auto render_line(int const cy) const -> std::string {
+        if (cy < 0 || cy >= cell_rows) {
+            return {};
+        }
         std::string out;
         out.reserve(static_cast<std::size_t>(cell_cols) * 3);
         for (int cx = 0; cx < cell_cols; ++cx) {
             std::size_t const idx = static_cast<std::size_t>(cy) * static_cast<std::size_t>(cell_cols)
                 + static_cast<std::size_t>(cx);
             unsigned char const b = cells[idx];
-            std::string const ch = utf8_encode(static_cast<char32_t>(0x2800 + b));
+            char const ch[3] = {
+                static_cast<char>(0xE2),
+                static_cast<char>(0xA0 | (b >> 6)),
+                static_cast<char>(0x80 | (b & 0x3F)),
+            };
             if (!cell_colors.empty() && !cell_colors[idx].empty()) {
-                out += detail::colorize(ch, cell_colors[idx]);
+                out.append(cell_colors[idx]);
+                out.append(ch, 3);
+                out.append(reset);
             } else {
-                out += ch;
+                out.append(ch, 3);
             }
         }
         return out;
@@ -357,8 +362,9 @@ inline void validate_config(Config const& cfg) {
     if (cfg.max && !is_number(*cfg.max)) {
         TXTCHARTPP_THROW(std::invalid_argument("The max value must be finite."));
     }
-    if (cfg.height && (!is_number(*cfg.height) || *cfg.height <= 0.0)) {
-        TXTCHARTPP_THROW(std::invalid_argument("The height must be a positive finite number."));
+    constexpr double max_height = static_cast<double>(std::numeric_limits<int>::max() / 4);
+    if (cfg.height && (!is_number(*cfg.height) || *cfg.height <= 0.0 || *cfg.height > max_height)) {
+        TXTCHARTPP_THROW(std::invalid_argument("The height must be a positive finite number within range."));
     }
 }
 
@@ -380,7 +386,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
         return std::string(ch);
     }
     std::string out;
-    out.reserve(color.size() + ch.size() + std::string_view{reset}.size());
+    out.reserve(color.size() + ch.size() + reset.size());
     out.append(color);
     out.append(ch);
     out.append(reset);
@@ -545,10 +551,10 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     return plot(std::span<std::span<double const> const>{views}, cfg);
 }
 
-/** @brief 単一系列 (vector) を plot に描画する */
-[[nodiscard]] inline auto plot(std::vector<double> const& series, Config const& cfg = {})
+/** @brief 単一系列 (初期化子リスト) を plot に描画する */
+[[nodiscard]] inline auto plot(std::initializer_list<double> series, Config const& cfg = {})
     -> std::string {
-    return plot(std::span<double const>{series}, cfg);
+    return plot(std::span<double const>{series.begin(), series.size()}, cfg);
 }
 
 /**
@@ -650,10 +656,6 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
         int const col = std::max(offset - static_cast<int>(label.size()), 0);
         std::string left_part = std::string(static_cast<std::size_t>(col), ' ') + label;
-        int const pad = (offset - 1) - col - static_cast<int>(label.size());
-        if (pad > 0) {
-            left_part += std::string(static_cast<std::size_t>(pad), ' ');
-        }
         left_part += axis_symbol;
 
         if (i != 0) {
@@ -764,10 +766,10 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     return bar(std::span<std::span<double const> const>{views}, cfg);
 }
 
-/** @brief 単一系列 (vector) を bar に描画する */
-[[nodiscard]] inline auto bar(std::vector<double> const& series, Config const& cfg = {})
+/** @brief 単一系列 (初期化子リスト) を bar に描画する */
+[[nodiscard]] inline auto bar(std::initializer_list<double> series, Config const& cfg = {})
     -> std::string {
-    return bar(std::span<double const>{series}, cfg);
+    return bar(std::span<double const>{series.begin(), series.size()}, cfg);
 }
 
 /**
@@ -874,10 +876,10 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     return bar_block(std::span<std::span<double const> const>{views}, cfg);
 }
 
-/** @brief 単一系列 (vector) を bar_block に描画する */
-[[nodiscard]] inline auto bar_block(std::vector<double> const& series, Config const& cfg = {})
+/** @brief 単一系列 (初期化子リスト) を bar_block に描画する */
+[[nodiscard]] inline auto bar_block(std::initializer_list<double> series, Config const& cfg = {})
     -> std::string {
-    return bar_block(std::span<double const>{series}, cfg);
+    return bar_block(std::span<double const>{series.begin(), series.size()}, cfg);
 }
 
 /**
@@ -980,10 +982,10 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     return vbar(std::span<std::span<double const> const>{views}, cfg);
 }
 
-/** @brief 単一系列 (vector) を vbar に描画する */
-[[nodiscard]] inline auto vbar(std::vector<double> const& series, Config const& cfg = {})
+/** @brief 単一系列 (初期化子リスト) を vbar に描画する */
+[[nodiscard]] inline auto vbar(std::initializer_list<double> series, Config const& cfg = {})
     -> std::string {
-    return vbar(std::span<double const>{series}, cfg);
+    return vbar(std::span<double const>{series.begin(), series.size()}, cfg);
 }
 
 /**
@@ -1073,10 +1075,6 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
         int const col = std::max(offset - static_cast<int>(label.size()), 0);
         std::string left_part = std::string(static_cast<std::size_t>(col), ' ') + label;
-        int const pad = (offset - 1) - col - static_cast<int>(label.size());
-        if (pad > 0) {
-            left_part += std::string(static_cast<std::size_t>(pad), ' ');
-        }
         left_part += axis_symbol;
 
         if (i != 0) {
@@ -1108,10 +1106,10 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     return vbar_braille(std::span<std::span<double const> const>{views}, cfg);
 }
 
-/** @brief 単一系列 (vector) を vbar_braille に描画する */
-[[nodiscard]] inline auto vbar_braille(std::vector<double> const& series, Config const& cfg = {})
+/** @brief 単一系列 (初期化子リスト) を vbar_braille に描画する */
+[[nodiscard]] inline auto vbar_braille(std::initializer_list<double> series, Config const& cfg = {})
     -> std::string {
-    return vbar_braille(std::span<double const>{series}, cfg);
+    return vbar_braille(std::span<double const>{series.begin(), series.size()}, cfg);
 }
 
 /**
@@ -1128,10 +1126,10 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     return plot_braille(std::span<std::span<double const> const>{views}, cfg);
 }
 
-/** @brief 単一系列 (vector) を plot_braille に描画する */
-[[nodiscard]] inline auto plot_braille(std::vector<double> const& series, Config const& cfg = {})
+/** @brief 単一系列 (初期化子リスト) を plot_braille に描画する */
+[[nodiscard]] inline auto plot_braille(std::initializer_list<double> series, Config const& cfg = {})
     -> std::string {
-    return plot_braille(std::span<double const>{series}, cfg);
+    return plot_braille(std::span<double const>{series.begin(), series.size()}, cfg);
 }
 
 } // namespace txtchart
