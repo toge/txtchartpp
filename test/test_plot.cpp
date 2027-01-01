@@ -245,3 +245,58 @@ TEST_CASE("エラー: min > max → std::invalid_argument") {
     cfg.max = 1.0;
     CHECK_THROWS_AS(plot(std::vector<double>{1, 2, 3}, cfg), std::invalid_argument);
 }
+
+TEST_CASE("API: std::span 単一系列のゼロコピー受け渡し") {
+    auto const vec = std::vector<double>{1, 2, 3, 4};
+    auto const expected = plot(vec);
+    std::array<double, 4> const arr = {1, 2, 3, 4};
+    CHECK(plot(std::span<double const>{arr}) == expected);
+    CHECK(plot(std::span<double const>{vec}) == expected);
+    auto const slice = std::span<double const>{vec}.subspan(1, 3);
+    CHECK(plot(slice) == plot(std::vector<double>{2, 3, 4}));
+
+    CHECK(plot_braille(std::span<double const>{arr}) == plot_braille(vec));
+    CHECK(bar(std::span<double const>{arr}) == bar(vec));
+    CHECK(bar_block(std::span<double const>{arr}) == bar_block(vec));
+    CHECK(vbar(std::span<double const>{arr}) == vbar(vec));
+    CHECK(vbar_braille(std::span<double const>{arr}) == vbar_braille(vec));
+}
+
+TEST_CASE("API: std::span 複数系列のゼロコピー受け渡し") {
+    std::array<double, 3> const a = {1, 2, 3};
+    std::array<double, 3> const b = {3, 2, 1};
+    std::array<std::span<double const>, 2> const views = {
+        std::span<double const>{a},
+        std::span<double const>{b},
+    };
+    std::span<std::span<double const> const> const multi{views};
+    auto const expected_vec = std::vector<std::vector<double>>{{1, 2, 3}, {3, 2, 1}};
+    CHECK(plot(multi) == plot(expected_vec));
+    CHECK(plot_braille(multi) == plot_braille(expected_vec));
+    CHECK(bar(multi) == bar(expected_vec));
+    CHECK(bar_block(multi) == bar_block(expected_vec));
+    CHECK(vbar(multi) == vbar(expected_vec));
+    CHECK(vbar_braille(multi) == vbar_braille(expected_vec));
+}
+
+TEST_CASE("API: Config::colors は動的生成した文字列を安全に保持する") {
+    auto cfg = Config{};
+    {
+        std::string dynamic_color = "\033[35m";
+        cfg.colors.push_back(dynamic_color);
+        dynamic_color[2] = '9';
+    }
+    CHECK(bar(std::vector<double>{1, 2, 3}, cfg).find("\033[35m") != std::string::npos);
+    CHECK(cfg.colors[0] == "\033[35m");
+}
+
+
+TEST_CASE("API: 初期化子リストで単一系列を渡せる") {
+    auto const vec = std::vector<double>{1, 2, 3, 4};
+    CHECK(plot({1.0, 2.0, 3.0, 4.0}) == plot(vec));
+    CHECK(plot_braille({1.0, 2.0, 3.0, 4.0}) == plot_braille(vec));
+    CHECK(bar({1.0, 2.0, 3.0, 4.0}) == bar(vec));
+    CHECK(bar_block({1.0, 2.0, 3.0, 4.0}) == bar_block(vec));
+    CHECK(vbar({1.0, 2.0, 3.0, 4.0}) == vbar(vec));
+    CHECK(vbar_braille({1.0, 2.0, 3.0, 4.0}) == vbar_braille(vec));
+}

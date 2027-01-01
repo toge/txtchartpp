@@ -54,6 +54,25 @@ int main() {
         CHECK(!chart3.empty());
     }
 
+    // 5. 全描画関数が WASI minimal モードでビルド・実行できる
+    {
+        auto const pb = txtchart::plot_braille(series);
+        CHECK(!pb.empty());
+        auto const b = txtchart::bar(series);
+        CHECK(!b.empty());
+        auto const bb = txtchart::bar_block(series);
+        CHECK(!bb.empty());
+        auto const vb = txtchart::vbar(series);
+        CHECK(!vb.empty());
+        auto const vbb = txtchart::vbar_braille(series);
+        CHECK(!vbb.empty());
+        CHECK(!txtchart::plot_braille(multi, cfg).empty());
+        CHECK(!txtchart::bar(multi, cfg).empty());
+        CHECK(!txtchart::bar_block(multi, cfg).empty());
+        CHECK(!txtchart::vbar(multi, cfg).empty());
+        CHECK(!txtchart::vbar_braille(multi, cfg).empty());
+    }
+
     if (failed == 0) std::printf("smoke_wasi_minimal: all ok\n");
     return failed == 0 ? 0 : 1;
 }

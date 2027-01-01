@@ -61,11 +61,14 @@ namespace txtchart::detail {
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <initializer_list>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 #if defined(TXTCHARTPP_WASI_MINIMAL)
 #else
@@ -94,6 +97,26 @@ inline constexpr std::string_view lightcyan  = "\033[96m";
 inline constexpr std::string_view white      = "\033[97m";
 inline constexpr std::string_view reset      = "\033[0m";
 
+/** @brief 色コードリスト。文字列はコピーして保持し、string_view 定数からも初期化できる */
+struct ColorList : std::vector<std::string> {
+    using std::vector<std::string>::vector;
+    ColorList() = default;
+    ColorList(std::initializer_list<std::string_view> init) {
+        reserve(init.size());
+        for (auto const c : init) {
+            emplace_back(c);
+        }
+    }
+    auto operator=(std::initializer_list<std::string_view> init) -> ColorList& {
+        clear();
+        reserve(init.size());
+        for (auto const c : init) {
+            emplace_back(c);
+        }
+        return *this;
+    }
+};
+
 /** @brief グラフ描画設定 */
 struct Config {
     /** @brief Y 軸の最小値。未設定ならデータの最小値 */
@@ -117,15 +140,29 @@ struct Config {
     };
     /** @brief 棒グラフのバー描画シンボル (bar() / bar_block() で使用) */
     std::string bar_symbol = "█";
-    /** @brief 系列ごとの ANSI 色コード。空なら色なし (asciichartpy の colors と互換) */
-    std::vector<std::string_view> colors;
+    /** @brief 系列ごとの ANSI 色コード。空なら色なし (動的生成した色文字列も安全に保持) */
+    ColorList colors;
 };
 
 namespace detail {
 
-/** @brief 数値判定。NaN なら false */
+/** @brief 複数系列の非所有ビュー */
+using SeriesView = std::span<std::span<double const> const>;
+
+/** @brief vector<vector<double>> から非所有ビュー配列を作る */
+[[nodiscard]] inline auto make_series_view(std::vector<std::vector<double>> const& series)
+    -> std::vector<std::span<double const>> {
+    std::vector<std::span<double const>> views;
+    views.reserve(series.size());
+    for (auto const& s : series) {
+        views.emplace_back(s);
+    }
+    return views;
+}
+
+/** @brief 数値判定。NaN と ±inf なら false */
 inline auto is_number(double const n) noexcept -> bool {
-    return !std::isnan(n);
+    return std::isfinite(n);
 }
 
 /**
@@ -144,7 +181,7 @@ inline auto py_round(double const x) noexcept -> double {
 }
 
 /** @brief 全体の最小値/最大値を求める (NaN は無視) */
-[[nodiscard]] inline auto min_max(std::vector<std::vector<double>> const& series)
+[[nodiscard]] inline auto min_max(SeriesView const series)
     noexcept -> std::pair<double, double> {
     double minimum = std::numeric_limits<double>::max();
     double maximum = std::numeric_limits<double>::lowest();
@@ -160,32 +197,6 @@ inline auto py_round(double const x) noexcept -> double {
     return {minimum, maximum};
 }
 
-/** @brief コードポイントを UTF-8 バイト列にエンコードする */
-[[nodiscard]] inline auto utf8_encode(char32_t const cp) -> std::string {
-    if (cp < 0x80) {
-        return std::string{static_cast<char>(cp)};
-    }
-    if (cp < 0x800) {
-        return std::string{
-            static_cast<char>(0xC0 | (cp >> 6)),
-            static_cast<char>(0x80 | (cp & 0x3F)),
-        };
-    }
-    if (cp < 0x10000) {
-        return std::string{
-            static_cast<char>(0xE0 | (cp >> 12)),
-            static_cast<char>(0x80 | ((cp >> 6) & 0x3F)),
-            static_cast<char>(0x80 | (cp & 0x3F)),
-        };
-    }
-    return std::string{
-        static_cast<char>(0xF0 | (cp >> 18)),
-        static_cast<char>(0x80 | ((cp >> 12) & 0x3F)),
-        static_cast<char>(0x80 | ((cp >> 6) & 0x3F)),
-        static_cast<char>(0x80 | (cp & 0x3F)),
-    };
-}
-
 /** @brief Braille セル内のドット位置 (0=左上, 1=左2, 2=左3, 3=左4, 4=右上, 5=右2, 6=右3, 7=右4) → ビット */
 constexpr std::array<int, 8> braille_dot_bits = {
     0x01, 0x02, 0x04, 0x40,
@@ -193,7 +204,7 @@ constexpr std::array<int, 8> braille_dot_bits = {
 };
 
 /** @brief ANSI 色付き文字列を生成する (color が空ならそのまま返す) — BrailleGrid::render で使用 */
-[[nodiscard]] inline auto colorize(std::string const& ch, std::string_view const color) -> std::string;
+[[nodiscard]] inline auto colorize(std::string_view ch, std::string_view color) -> std::string;
 
 /** @brief 1セル=2列×4行のピクセルグリッドでドットを立てる */
 struct BrailleGrid {
@@ -203,11 +214,12 @@ struct BrailleGrid {
     std::vector<std::string_view> cell_colors; // セルごとの色 (空なら色なし)
 
     BrailleGrid(int const rows, int const cols)
-        : cell_rows(rows), cell_cols(cols), cells(static_cast<std::size_t>(rows * cols), 0) {}
+        : cell_rows(rows), cell_cols(cols),
+          cells(static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols), 0) {}
 
     /** @brief ピクセル座標 (px, py) にドットを立てる。範囲外は無視 */
     void set_pixel(int const px, int const py) noexcept {
-        if (py < 0 || py >= cell_rows * 4) {
+        if (px < 0 || py < 0 || py >= cell_rows * 4) {
             return;
         }
         int const cx = px / 2;
@@ -216,12 +228,14 @@ struct BrailleGrid {
         }
         int const cy = py / 4;
         int const dot = (3 - (py % 4)) + (px % 2) * 4; // 左列 0-3, 右列 4-7 (上下反転補正)
-        cells[static_cast<std::size_t>(cy) * cell_cols + cx] |= braille_dot_bits[static_cast<std::size_t>(dot)];
+        std::size_t const idx = static_cast<std::size_t>(cy) * static_cast<std::size_t>(cell_cols)
+            + static_cast<std::size_t>(cx);
+        cells[idx] |= static_cast<unsigned char>(braille_dot_bits[static_cast<std::size_t>(dot)]);
     }
 
     /** @brief ピクセル座標 (px, py) にドットを立てる (色付き) */
     void set_pixel(int const px, int const py, std::string_view const color) {
-        if (py < 0 || py >= cell_rows * 4) {
+        if (px < 0 || py < 0 || py >= cell_rows * 4) {
             return;
         }
         int const cx = px / 2;
@@ -230,52 +244,59 @@ struct BrailleGrid {
         }
         int const cy = py / 4;
         int const dot = (3 - (py % 4)) + (px % 2) * 4;
-        std::size_t const idx = static_cast<std::size_t>(cy) * cell_cols + cx;
-        cells[idx] |= braille_dot_bits[static_cast<std::size_t>(dot)];
-        if (cell_colors.empty()) {
-            cell_colors.assign(cells.size(), std::string_view{});
+        std::size_t const idx = static_cast<std::size_t>(cy) * static_cast<std::size_t>(cell_cols)
+            + static_cast<std::size_t>(cx);
+        cells[idx] |= static_cast<unsigned char>(braille_dot_bits[static_cast<std::size_t>(dot)]);
+        if (!color.empty()) {
+            if (cell_colors.empty()) {
+                cell_colors.assign(cells.size(), std::string_view{});
+            }
+            cell_colors[idx] = color;
         }
-        cell_colors[idx] = color;
+    }
+
+    /** @brief 指定したセル行 (cy) を UTF-8 の Braille 文字列に組み立てる */
+    [[nodiscard]] auto render_line(int const cy) const -> std::string {
+        if (cy < 0 || cy >= cell_rows) {
+            return {};
+        }
+        std::string out;
+        out.reserve(static_cast<std::size_t>(cell_cols) * 3);
+        for (int cx = 0; cx < cell_cols; ++cx) {
+            std::size_t const idx = static_cast<std::size_t>(cy) * static_cast<std::size_t>(cell_cols)
+                + static_cast<std::size_t>(cx);
+            unsigned char const b = cells[idx];
+            char const ch[3] = {
+                static_cast<char>(0xE2),
+                static_cast<char>(0xA0 | (b >> 6)),
+                static_cast<char>(0x80 | (b & 0x3F)),
+            };
+            if (!cell_colors.empty() && !cell_colors[idx].empty()) {
+                out.append(cell_colors[idx]);
+                out.append(ch, 3);
+                out.append(reset);
+            } else {
+                out.append(ch, 3);
+            }
+        }
+        return out;
     }
 
     /** @brief セルグリッドを UTF-8 の Braille 文字列に組み立てる (上から下) */
     [[nodiscard]] auto render() const -> std::string {
         std::string out;
         for (int cy = cell_rows - 1; cy >= 0; --cy) {
-            for (int cx = 0; cx < cell_cols; ++cx) {
-                std::size_t const idx = static_cast<std::size_t>(cy) * cell_cols + cx;
-                unsigned char const b = cells[idx];
-                std::string const ch = utf8_encode(static_cast<char32_t>(0x2800 + b));
-                if (!cell_colors.empty() && !cell_colors[idx].empty()) {
-                    out += detail::colorize(ch, cell_colors[idx]);
-                } else {
-                    out += ch;
-                }
-            }
-            if (cy != 0) {
+            if (cy != cell_rows - 1) {
                 out += '\n';
             }
+            out += render_line(cy);
         }
         return out;
     }
 };
 
-/** @brief 単系列を複数系列に昇格する (空/全 NaN の場合は std::nullopt) */
-[[nodiscard]] inline auto to_multi(std::vector<double> const& s)
-    -> std::optional<std::vector<std::vector<double>>> {
-    if (s.empty()) {
-        return std::nullopt;
-    }
-    for (double const v : s) {
-        if (is_number(v)) {
-            return std::vector<std::vector<double>>{s};
-        }
-    }
-    return std::nullopt; // all NaN
-}
-
 /** @brief 全系列の最大長 (NaN を問わず) */
-[[nodiscard]] inline auto max_categories(std::vector<std::vector<double>> const& series) noexcept -> std::size_t {
+[[nodiscard]] inline auto max_categories(SeriesView const series) noexcept -> std::size_t {
     std::size_t n = 0;
     for (auto const& s : series) {
         n = std::max(n, s.size());
@@ -313,7 +334,7 @@ struct BrailleGrid {
 }
 
 /** @brief 全系列の数値でフォーマットしたラベルの最大幅 */
-[[nodiscard]] inline auto max_label_width(std::vector<std::vector<double>> const& series,
+[[nodiscard]] inline auto max_label_width(SeriesView const series,
                                           std::string const& format) -> std::size_t {
     std::size_t label_width = 0;
     for (auto const& s : series) {
@@ -328,9 +349,40 @@ struct BrailleGrid {
     return label_width;
 }
 
-/** @brief 最小/最大/interval を計算する (min>max なら例外) */
+/** @brief Y 軸ラベル用オフセットの下限を保証する */
+[[nodiscard]] inline auto effective_offset(int const offset) noexcept -> int {
+    return offset < 2 ? 2 : offset;
+}
+
+/** @brief 行数・幅などの描画寸法が非負・有限・整数範囲内であることを検証する */
+inline void validate_dimension(double const value, char const* const message) {
+    (void)message;
+    constexpr double max_dimension = static_cast<double>(std::numeric_limits<int>::max() / 4);
+    if (!is_number(value) || value < 0.0 || value > max_dimension) {
+        TXTCHARTPP_THROW(std::invalid_argument(message));
+    }
+}
+
+/** @brief Config の異常値を検証する (非有限の min/max/height、0 以下の height) */
+inline void validate_config(Config const& cfg) {
+    if (cfg.min && !is_number(*cfg.min)) {
+        TXTCHARTPP_THROW(std::invalid_argument("The min value must be finite."));
+    }
+    if (cfg.max && !is_number(*cfg.max)) {
+        TXTCHARTPP_THROW(std::invalid_argument("The max value must be finite."));
+    }
+    if (cfg.height && *cfg.height <= 0.0) {
+        TXTCHARTPP_THROW(std::invalid_argument("The height must be a positive finite number within range."));
+    }
+    if (cfg.height) {
+        validate_dimension(*cfg.height, "The height must be a positive finite number within range.");
+    }
+}
+
+/** @brief 最小/最大/interval を計算する (異常値や min>max なら例外) */
 inline auto resolve_min_max(double const data_min, double const data_max, Config const& cfg)
     -> std::tuple<double, double, double> {
+    validate_config(cfg);
     double const minimum = cfg.min.value_or(data_min);
     double const maximum = cfg.max.value_or(data_max);
     if (minimum > maximum) {
@@ -340,11 +392,16 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 }
 
 /** @brief ANSI 色付き文字列を生成する (color が空ならそのまま返す) */
-[[nodiscard]] inline auto colorize(std::string const& ch, std::string_view const color) -> std::string {
+[[nodiscard]] inline auto colorize(std::string_view ch, std::string_view color) -> std::string {
     if (color.empty()) {
-        return ch;
+        return std::string(ch);
     }
-    return std::string(color) + ch + std::string(reset);
+    std::string out;
+    out.reserve(color.size() + ch.size() + reset.size());
+    out.append(color);
+    out.append(ch);
+    out.append(reset);
+    return out;
 }
 
 } // namespace detail
@@ -356,7 +413,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
  * @return グラフ文字列 (asciichartpy の plot() と同一出力)
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto plot(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+[[nodiscard]] inline auto plot(std::span<std::span<double const> const> const series, Config const& cfg = {})
     -> std::string {
     if (series.empty()) {
         return {};
@@ -374,8 +431,9 @@ inline auto plot(std::vector<std::vector<double>> const& series, Config const& c
     }
 
     auto const [minimum, maximum, interval] = detail::resolve_min_max(data_min, data_max, cfg);
-    int const offset = cfg.offset;
+    int const offset = detail::effective_offset(cfg.offset);
     double const height = cfg.height.value_or(interval);
+    detail::validate_dimension(height, "The effective height must be finite and within range.");
     double const ratio = interval > 0.0 ? height / interval : 1.0;
 
     int const min2 = static_cast<int>(std::floor(minimum * ratio));
@@ -390,9 +448,9 @@ inline auto plot(std::vector<std::vector<double>> const& series, Config const& c
     };
 
     // 幅 = offset + 最長系列の長さ
-    std::size_t width = offset;
+    std::size_t width = static_cast<std::size_t>(offset);
     for (auto const& s : series) {
-        width = std::max(width, static_cast<std::size_t>(offset + static_cast<int>(s.size())));
+        width = std::max(width, static_cast<std::size_t>(offset) + s.size());
     }
 
     // 行の初期化
@@ -484,6 +542,13 @@ inline auto plot(std::vector<std::vector<double>> const& series, Config const& c
     return out;
 }
 
+/** @brief 複数系列 (vector) を plot に描画する */
+[[nodiscard]] inline auto plot(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+    -> std::string {
+    auto const views = detail::make_series_view(series);
+    return plot(std::span<std::span<double const> const>{views}, cfg);
+}
+
 /**
  * @brief 単一系列を ASCII グラフに描画する
  * @param series 値の列 (NaN で欠損を表せる)
@@ -491,12 +556,17 @@ inline auto plot(std::vector<std::vector<double>> const& series, Config const& c
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto plot(std::vector<double> const& series, Config const& cfg = {}) -> std::string {
-    auto const multi = detail::to_multi(series);
-    if (!multi) {
-        return {};
-    }
-    return plot(*multi, cfg);
+/** @brief 単一系列 (span) を plot に描画する */
+[[nodiscard]] inline auto plot(std::span<double const> series, Config const& cfg = {})
+    -> std::string {
+    std::array<std::span<double const>, 1> views{series};
+    return plot(std::span<std::span<double const> const>{views}, cfg);
+}
+
+/** @brief 単一系列 (初期化子リスト) を plot に描画する */
+[[nodiscard]] inline auto plot(std::initializer_list<double> series, Config const& cfg = {})
+    -> std::string {
+    return plot(std::span<double const>{series.begin(), series.size()}, cfg);
 }
 
 /**
@@ -509,7 +579,7 @@ inline auto plot(std::vector<double> const& series, Config const& cfg = {}) -> s
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto plot_braille(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+[[nodiscard]] inline auto plot_braille(std::span<std::span<double const> const> const series, Config const& cfg = {})
     -> std::string {
     if (series.empty()) {
         return {};
@@ -524,7 +594,9 @@ inline auto plot_braille(std::vector<std::vector<double>> const& series, Config 
     auto const [minimum, maximum, interval] = detail::resolve_min_max(data_min, data_max, cfg);
 
     // 高さはセル行数。各セルが 4 ピクセル行に相当する
-    int const cell_rows = std::max(static_cast<int>(std::lround(cfg.height.value_or(10.0))), 1);
+    double const cell_height = cfg.height.value_or(10.0);
+    detail::validate_dimension(cell_height, "The effective height must be finite and within range.");
+    int const cell_rows = std::max(static_cast<int>(std::lround(cell_height)), 1);
     int const px_rows = cell_rows * 4;
 
     // 幅は最長系列の長さ。各データ点が 1 ピクセル列 = 0.5 セル
@@ -576,26 +648,8 @@ inline auto plot_braille(std::vector<std::vector<double>> const& series, Config 
         }
     }
 
-    // Braille グリッドを行に分割
-    std::string const braille_output = grid.render();
-    std::vector<std::string> grid_lines;
-    {
-        std::string line;
-        for (char const c : braille_output) {
-            if (c == '\n') {
-                grid_lines.push_back(line);
-                line.clear();
-            } else {
-                line += c;
-            }
-        }
-        if (!line.empty()) {
-            grid_lines.push_back(line);
-        }
-    }
-
     // Y 軸ラベルと軸シンボル
-    int const offset = cfg.offset;
+    int const offset = detail::effective_offset(cfg.offset);
     auto const& symbols = cfg.symbols;
 
     // ゼロラインの計算
@@ -615,19 +669,22 @@ inline auto plot_braille(std::vector<std::vector<double>> const& series, Config 
         std::string const axis_symbol = (i == zero_line) ? symbols[0] : symbols[1];
 
         int const col = std::max(offset - static_cast<int>(label.size()), 0);
-        std::string left_part = std::string(col, ' ') + label;
-        int const pad = (offset - 1) - col - static_cast<int>(label.size());
-        if (pad > 0) {
-            left_part += std::string(pad, ' ');
-        }
+        std::string left_part = std::string(static_cast<std::size_t>(col), ' ') + label;
         left_part += axis_symbol;
 
         if (i != 0) {
             out += '\n';
         }
-        out += left_part + grid_lines[static_cast<std::size_t>(i)];
+        out += left_part + grid.render_line(cell_rows - 1 - i);
     }
     return out;
+}
+
+/** @brief 複数系列 (vector) を plot_braille に描画する */
+[[nodiscard]] inline auto plot_braille(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+    -> std::string {
+    auto const views = detail::make_series_view(series);
+    return plot_braille(std::span<std::span<double const> const>{views}, cfg);
 }
 
 /**
@@ -641,7 +698,7 @@ inline auto plot_braille(std::vector<std::vector<double>> const& series, Config 
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto bar(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+[[nodiscard]] inline auto bar(std::span<std::span<double const> const> const series, Config const& cfg = {})
     -> std::string {
     if (series.empty()) {
         return {};
@@ -660,12 +717,13 @@ inline auto bar(std::vector<std::vector<double>> const& series, Config const& cf
 
     // ラベルの最大幅
     std::size_t label_width = detail::max_label_width(series, cfg.format);
-    label_width += static_cast<std::size_t>(cfg.offset);
+    label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
 
     // バーの長さ (文字数)。ゼロを基準に絶対値を最大長へ比例配分する。
     // 範囲外はクランプし、負値は絶対値の長さで描画する (符号はラベルで示す)。
     double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
     double const max_width = cfg.height.value_or(std::max(max_abs, 1.0));
+    detail::validate_dimension(max_width, "The effective bar width must be finite and within range.");
     auto const bar_len = [&](double const v) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
@@ -708,6 +766,13 @@ inline auto bar(std::vector<std::vector<double>> const& series, Config const& cf
     return out;
 }
 
+/** @brief 複数系列 (vector) を bar に描画する */
+[[nodiscard]] inline auto bar(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+    -> std::string {
+    auto const views = detail::make_series_view(series);
+    return bar(std::span<std::span<double const> const>{views}, cfg);
+}
+
 /**
  * @brief 単一系列を水平棒グラフに描画する (ASCII)
  * @param series 値の列 (NaN で欠損を表せる)
@@ -715,12 +780,17 @@ inline auto bar(std::vector<std::vector<double>> const& series, Config const& cf
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto bar(std::vector<double> const& series, Config const& cfg = {}) -> std::string {
-    auto const multi = detail::to_multi(series);
-    if (!multi) {
-        return {};
-    }
-    return bar(*multi, cfg);
+/** @brief 単一系列 (span) を bar に描画する */
+[[nodiscard]] inline auto bar(std::span<double const> series, Config const& cfg = {})
+    -> std::string {
+    std::array<std::span<double const>, 1> views{series};
+    return bar(std::span<std::span<double const> const>{views}, cfg);
+}
+
+/** @brief 単一系列 (初期化子リスト) を bar に描画する */
+[[nodiscard]] inline auto bar(std::initializer_list<double> series, Config const& cfg = {})
+    -> std::string {
+    return bar(std::span<double const>{series.begin(), series.size()}, cfg);
 }
 
 /**
@@ -736,7 +806,7 @@ inline auto bar(std::vector<double> const& series, Config const& cfg = {}) -> st
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto bar_block(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+[[nodiscard]] inline auto bar_block(std::span<std::span<double const> const> const series, Config const& cfg = {})
     -> std::string {
     if (series.empty()) {
         return {};
@@ -755,7 +825,7 @@ inline auto bar_block(std::vector<std::vector<double>> const& series, Config con
 
     // ラベルの最大幅
     std::size_t label_width = detail::max_label_width(series, cfg.format);
-    label_width += static_cast<std::size_t>(cfg.offset);
+    label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
 
     // バーの長さ (1/8 セル単位)。ブロック要素 (U+258F..U+2588) は 1 セルを 8 段階に分割できる。
     // ゼロを基準に絶対値を最大長へ比例配分し、範囲外はクランプする。
@@ -764,6 +834,7 @@ inline auto bar_block(std::vector<std::vector<double>> const& series, Config con
     };
     double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
     double const max_width = cfg.height.value_or(std::max(max_abs, 1.0));
+    detail::validate_dimension(max_width, "The effective bar width must be finite and within range.");
     auto const eighth_len = [&](double const v) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
@@ -811,6 +882,13 @@ inline auto bar_block(std::vector<std::vector<double>> const& series, Config con
     return out;
 }
 
+/** @brief 複数系列 (vector) を bar_block に描画する */
+[[nodiscard]] inline auto bar_block(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+    -> std::string {
+    auto const views = detail::make_series_view(series);
+    return bar_block(std::span<std::span<double const> const>{views}, cfg);
+}
+
 /**
  * @brief 単一系列を水平棒グラフに描画する (Braille)
  * @param series 値の列 (NaN で欠損を表せる)
@@ -818,12 +896,17 @@ inline auto bar_block(std::vector<std::vector<double>> const& series, Config con
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto bar_block(std::vector<double> const& series, Config const& cfg = {}) -> std::string {
-    auto const multi = detail::to_multi(series);
-    if (!multi) {
-        return {};
-    }
-    return bar_block(*multi, cfg);
+/** @brief 単一系列 (span) を bar_block に描画する */
+[[nodiscard]] inline auto bar_block(std::span<double const> series, Config const& cfg = {})
+    -> std::string {
+    std::array<std::span<double const>, 1> views{series};
+    return bar_block(std::span<std::span<double const> const>{views}, cfg);
+}
+
+/** @brief 単一系列 (初期化子リスト) を bar_block に描画する */
+[[nodiscard]] inline auto bar_block(std::initializer_list<double> series, Config const& cfg = {})
+    -> std::string {
+    return bar_block(std::span<double const>{series.begin(), series.size()}, cfg);
 }
 
 /**
@@ -837,7 +920,7 @@ inline auto bar_block(std::vector<double> const& series, Config const& cfg = {})
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto vbar(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+[[nodiscard]] inline auto vbar(std::span<std::span<double const> const> const series, Config const& cfg = {})
     -> std::string {
     if (series.empty()) {
         return {};
@@ -853,6 +936,7 @@ inline auto vbar(std::vector<std::vector<double>> const& series, Config const& c
 
     // 行数
     double const height = cfg.height.value_or(interval);
+    detail::validate_dimension(height, "The effective height must be finite and within range.");
     int const rows = static_cast<int>(std::max(height, 1.0));
     // 値 → 行位置 (0 = 最大値, rows-1 = 最小値)。範囲外はクランプする (plot() と同様)
     auto const scaled = [&](double const v) -> int {
@@ -880,7 +964,9 @@ inline auto vbar(std::vector<std::vector<double>> const& series, Config const& c
         // Y 軸ラベルと軸シンボル
         double const label_value = maximum - (r * interval / (rows > 1 ? rows - 1 : 1));
         std::string const label = detail::format_label(cfg.format, label_value);
-        out += std::string(std::max(static_cast<int>(cfg.offset - label.size()), 0), ' ') + label;
+        int const label_len = static_cast<int>(label.size());
+        int const margin = std::max(detail::effective_offset(cfg.offset) - label_len, 0);
+        out += std::string(static_cast<std::size_t>(margin), ' ') + label;
         out += (r == zero_y) ? cfg.symbols[0] : cfg.symbols[1];
 
         // カテゴリごとの棒
@@ -910,6 +996,13 @@ inline auto vbar(std::vector<std::vector<double>> const& series, Config const& c
     return out;
 }
 
+/** @brief 複数系列 (vector) を vbar に描画する */
+[[nodiscard]] inline auto vbar(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+    -> std::string {
+    auto const views = detail::make_series_view(series);
+    return vbar(std::span<std::span<double const> const>{views}, cfg);
+}
+
 /**
  * @brief 単一系列を垂直棒グラフに描画する (ASCII)
  * @param series 値の列 (NaN で欠損を表せる)
@@ -917,12 +1010,17 @@ inline auto vbar(std::vector<std::vector<double>> const& series, Config const& c
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto vbar(std::vector<double> const& series, Config const& cfg = {}) -> std::string {
-    auto const multi = detail::to_multi(series);
-    if (!multi) {
-        return {};
-    }
-    return vbar(*multi, cfg);
+/** @brief 単一系列 (span) を vbar に描画する */
+[[nodiscard]] inline auto vbar(std::span<double const> series, Config const& cfg = {})
+    -> std::string {
+    std::array<std::span<double const>, 1> views{series};
+    return vbar(std::span<std::span<double const> const>{views}, cfg);
+}
+
+/** @brief 単一系列 (初期化子リスト) を vbar に描画する */
+[[nodiscard]] inline auto vbar(std::initializer_list<double> series, Config const& cfg = {})
+    -> std::string {
+    return vbar(std::span<double const>{series.begin(), series.size()}, cfg);
 }
 
 /**
@@ -936,7 +1034,7 @@ inline auto vbar(std::vector<double> const& series, Config const& cfg = {}) -> s
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+[[nodiscard]] inline auto vbar_braille(std::span<std::span<double const> const> const series, Config const& cfg = {})
     -> std::string {
     if (series.empty()) {
         return {};
@@ -951,7 +1049,9 @@ inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config 
     auto const [minimum, maximum, interval] = detail::resolve_min_max(data_min, data_max, cfg);
 
     // セル行数 (各セルが 4 ピクセル行)
-    int const cell_rows = std::max(static_cast<int>(std::lround(cfg.height.value_or(10.0))), 1);
+    double const cell_height = cfg.height.value_or(10.0);
+    detail::validate_dimension(cell_height, "The effective height must be finite and within range.");
+    int const cell_rows = std::max(static_cast<int>(std::lround(cell_height)), 1);
     int const px_rows = cell_rows * 4;
 
     // 値 → ピクセル行 (0 = 最小値(画面最下部), px_rows-1 = 最大値(画面最上部))。
@@ -995,26 +1095,8 @@ inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config 
         }
     }
 
-    // Braille グリッドを行に分割
-    std::string const braille_output = grid.render();
-    std::vector<std::string> grid_lines;
-    {
-        std::string line;
-        for (char const c : braille_output) {
-            if (c == '\n') {
-                grid_lines.push_back(line);
-                line.clear();
-            } else {
-                line += c;
-            }
-        }
-        if (!line.empty()) {
-            grid_lines.push_back(line);
-        }
-    }
-
     // Y 軸ラベルと軸シンボル
-    int const offset = cfg.offset;
+    int const offset = detail::effective_offset(cfg.offset);
     auto const& symbols = cfg.symbols;
     int const zero_line = has_zero ? (cell_rows - 1 - zero_py / 4) : -1;
 
@@ -1028,19 +1110,22 @@ inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config 
         std::string const axis_symbol = (i == zero_line) ? symbols[0] : symbols[1];
 
         int const col = std::max(offset - static_cast<int>(label.size()), 0);
-        std::string left_part = std::string(col, ' ') + label;
-        int const pad = (offset - 1) - col - static_cast<int>(label.size());
-        if (pad > 0) {
-            left_part += std::string(pad, ' ');
-        }
+        std::string left_part = std::string(static_cast<std::size_t>(col), ' ') + label;
         left_part += axis_symbol;
 
         if (i != 0) {
             out += '\n';
         }
-        out += left_part + grid_lines[static_cast<std::size_t>(i)];
+        out += left_part + grid.render_line(cell_rows - 1 - i);
     }
     return out;
+}
+
+/** @brief 複数系列 (vector) を vbar_braille に描画する */
+[[nodiscard]] inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config const& cfg = {})
+    -> std::string {
+    auto const views = detail::make_series_view(series);
+    return vbar_braille(std::span<std::span<double const> const>{views}, cfg);
 }
 
 /**
@@ -1050,21 +1135,17 @@ inline auto vbar_braille(std::vector<std::vector<double>> const& series, Config 
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto vbar_braille(std::vector<double> const& series, Config const& cfg = {}) -> std::string {
-    if (series.empty()) {
-        return {};
-    }
-    bool all_nan = true;
-    for (double const v : series) {
-        if (detail::is_number(v)) {
-            all_nan = false;
-            break;
-        }
-    }
-    if (all_nan) {
-        return {};
-    }
-    return vbar_braille(std::vector<std::vector<double>>{series}, cfg);
+/** @brief 単一系列 (span) を vbar_braille に描画する */
+[[nodiscard]] inline auto vbar_braille(std::span<double const> series, Config const& cfg = {})
+    -> std::string {
+    std::array<std::span<double const>, 1> views{series};
+    return vbar_braille(std::span<std::span<double const> const>{views}, cfg);
+}
+
+/** @brief 単一系列 (初期化子リスト) を vbar_braille に描画する */
+[[nodiscard]] inline auto vbar_braille(std::initializer_list<double> series, Config const& cfg = {})
+    -> std::string {
+    return vbar_braille(std::span<double const>{series.begin(), series.size()}, cfg);
 }
 
 /**
@@ -1074,13 +1155,17 @@ inline auto vbar_braille(std::vector<double> const& series, Config const& cfg = 
  * @return グラフ文字列。空系列や全 NaN なら空文字列
  * @throws std::invalid_argument min が max より大きい場合
  */
-inline auto plot_braille(std::vector<double> const& series, Config const& cfg = {})
+/** @brief 単一系列 (span) を plot_braille に描画する */
+[[nodiscard]] inline auto plot_braille(std::span<double const> series, Config const& cfg = {})
     -> std::string {
-    auto const multi = detail::to_multi(series);
-    if (!multi) {
-        return {};
-    }
-    return plot_braille(*multi, cfg);
+    std::array<std::span<double const>, 1> views{series};
+    return plot_braille(std::span<std::span<double const> const>{views}, cfg);
+}
+
+/** @brief 単一系列 (初期化子リスト) を plot_braille に描画する */
+[[nodiscard]] inline auto plot_braille(std::initializer_list<double> series, Config const& cfg = {})
+    -> std::string {
+    return plot_braille(std::span<double const>{series.begin(), series.size()}, cfg);
 }
 
 } // namespace txtchart

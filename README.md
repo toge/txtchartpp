@@ -162,7 +162,7 @@ std::cout << txtchart::vbar(series, cfg) << '\n';
 | `format`     | `std::string`                   | `"{:8.2f} "`             | Y 軸ラベルの書式 (`std::format` 書式文字列)        |
 | `symbols`    | `std::array<std::string, 10>`   | asciichartpy 互換        | 描画シンボル (ボックス描画文字)                    |
 | `bar_symbol` | `std::string`                   | `"█"`                    | 棒グラフの棒シンボル (`bar()` / `vbar()` 等で使用) |
-| `colors`     | `std::vector<std::string_view>` | 空 (色なし)              | 系列ごとの ANSI 色。系列数より少なければ循環適用   |
+| `colors`     | `ColorList` (`std::vector<std::string>` 継承) | 空 (色なし) | 系列ごとの ANSI 色。動的生成した色も安全に保持し、系列数より少なければ循環適用 |
 
 色定数: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`,
 `lightgray`, `default_`, `darkgray`, `lightred`, `lightgreen`,
@@ -177,7 +177,11 @@ std::cout << txtchart::vbar(series, cfg) << '\n';
 ## エラー
 
 - `min > max` → `std::invalid_argument` を送出
+- `min` / `max` / `height` に非有限値、または `height <= 0` → `std::invalid_argument` を送出
+- 不正な `cfg.format` → `std::format_error` を送出
+- `cfg.offset` が 2 未満の場合は 2 にクランプ
 - 空系列 / 全 NaN 系列 → 空文字列を返す
+- 系列中の `±inf` は `NaN` と同様にスキップ
 
 ## WASI環境対応
 
