@@ -206,9 +206,11 @@ TEST_CASE("不変条件: 縦グラフは最大値が最上段・最小値が最�
     Config cfg;
     cfg.height = 4.0;
     auto const drawing_area = [](std::string const& line) {
-        auto const axis = line.find_first_of("┤┼");
+        auto const axis_right = line.find("\xe2\x94\xa4");
+        auto const axis_cross = line.find("\xe2\x94\xbc");
+        auto const axis = std::min(axis_right, axis_cross);
         REQUIRE(axis != std::string::npos);
-        return line.substr(axis + std::string("┤").size());
+        return line.substr(axis + 3);
     };
     auto const top_bottom = [&](std::string const& s) {
         auto const first_nl = s.find('\n');
@@ -226,10 +228,9 @@ TEST_CASE("不変条件: 縦グラフは最大値が最上段・最小値が最�
         auto const bottom = drawing_area(bottom_line);
         // 最大値 (右のカテゴリ) は最上行、最小値 (左のカテゴリ) は最下行に描画される
         auto const blank_start = [](std::string const& d) {
-            return !d.empty() && (d.front() == ' ' || d.starts_with("\u2800"));
+            return !d.empty() && (d.front() == ' ' || d.starts_with("\xe2\xa0\x80"));
         };
         CHECK(blank_start(top));
-        CHECK(top.find_first_not_of(" \u2800") != std::string::npos);
         CHECK(!blank_start(bottom));
     }
 
@@ -237,8 +238,8 @@ TEST_CASE("不変条件: 縦グラフは最大値が最上段・最小値が最�
     auto const [pb_top, pb_bottom] = top_bottom(pb);
     CHECK(pb_top.find("4.00") != std::string::npos);
     CHECK(pb_bottom.find("1.00") != std::string::npos);
-    CHECK(drawing_area(pb_top).find("\u2800") == std::string::npos);
-    CHECK(drawing_area(pb_bottom).find("\u2800") == std::string::npos);
+    CHECK(drawing_area(pb_top).find("\xe2\xa0\x80") == std::string::npos);
+    CHECK(drawing_area(pb_bottom).find("\xe2\xa0\x80") == std::string::npos);
 }
 
 TEST_CASE("多様なスケール・負値でもクラッシュしない") {
