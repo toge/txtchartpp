@@ -333,22 +333,6 @@ struct BrailleGrid {
 #endif
 }
 
-/** @brief 全系列の数値でフォーマットしたラベルの最大幅 */
-[[nodiscard]] inline auto max_label_width(SeriesView const series,
-                                          std::string const& format) -> std::size_t {
-    std::size_t label_width = 0;
-    for (auto const& s : series) {
-        for (double const v : s) {
-            if (!is_number(v)) {
-                continue;
-            }
-            std::string const label = format_label(format, v);
-            label_width = std::max(label_width, label.size());
-        }
-    }
-    return label_width;
-}
-
 /** @brief Y 軸ラベル用オフセットの下限を保証する */
 [[nodiscard]] inline auto effective_offset(int const offset) noexcept -> int {
     return offset < 2 ? 2 : offset;
@@ -715,8 +699,19 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     // カテゴリ数 (全系列の最大長)
     std::size_t const categories = detail::max_categories(series);
 
-    // ラベルの最大幅
-    std::size_t label_width = detail::max_label_width(series, cfg.format);
+    // ラベルを 1 回だけフォーマットし、最大幅を求める
+    std::vector<std::string> labels(categories * series.size());
+    std::size_t label_width = 0;
+    for (std::size_t c = 0; c < categories; ++c) {
+        for (std::size_t si = 0; si < series.size(); ++si) {
+            auto const& s = series[si];
+            if (c < s.size() && detail::is_number(s[c])) {
+                auto& lbl = labels[c * series.size() + si];
+                lbl = detail::format_label(cfg.format, s[c]);
+                label_width = std::max(label_width, lbl.size());
+            }
+        }
+    }
     label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
 
     // バーの長さ (文字数)。ゼロを基準に絶対値を最大長へ比例配分する。
@@ -745,7 +740,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             double const v = (c < s.size()) ? s[c] : std::numeric_limits<double>::quiet_NaN();
             std::string row;
             if (detail::is_number(v)) {
-                std::string const label = detail::format_label(cfg.format, v);
+                std::string const& label = labels[c * series.size() + si];
                 row += std::string(label_width - label.size(), ' ') + label;
                 std::string_view const color = cfg.colors.empty() ? std::string_view{}
                                                                   : cfg.colors[si % cfg.colors.size()];
@@ -823,8 +818,19 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     // カテゴリ数 (全系列の最大長)
     std::size_t const categories = detail::max_categories(series);
 
-    // ラベルの最大幅
-    std::size_t label_width = detail::max_label_width(series, cfg.format);
+    // ラベルを 1 回だけフォーマットし、最大幅を求める
+    std::vector<std::string> labels(categories * series.size());
+    std::size_t label_width = 0;
+    for (std::size_t c = 0; c < categories; ++c) {
+        for (std::size_t si = 0; si < series.size(); ++si) {
+            auto const& s = series[si];
+            if (c < s.size() && detail::is_number(s[c])) {
+                auto& lbl = labels[c * series.size() + si];
+                lbl = detail::format_label(cfg.format, s[c]);
+                label_width = std::max(label_width, lbl.size());
+            }
+        }
+    }
     label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
 
     // バーの長さ (1/8 セル単位)。ブロック要素 (U+258F..U+2588) は 1 セルを 8 段階に分割できる。
@@ -856,7 +862,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             double const v = (c < s.size()) ? s[c] : std::numeric_limits<double>::quiet_NaN();
             std::string row;
             if (detail::is_number(v)) {
-                std::string const label = detail::format_label(cfg.format, v);
+                std::string const& label = labels[c * series.size() + si];
                 row += std::string(label_width - label.size(), ' ') + label;
                 std::string_view const color = cfg.colors.empty() ? std::string_view{}
                                                                   : cfg.colors[si % cfg.colors.size()];
