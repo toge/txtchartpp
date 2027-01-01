@@ -526,6 +526,8 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
     // 各行を結合し、末尾の空白を除去する
     std::string out;
+    std::size_t const cell_bytes = cfg.colors.empty() ? 4 : 16;
+    out.reserve(static_cast<std::size_t>(rows + 1) * width * cell_bytes);
     for (std::size_t r = 0; r < result.size(); ++r) {
         std::string line;
         for (auto const& cell : result[r]) {
@@ -636,14 +638,14 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             if (ys[i] < 0) {
                 continue;
             }
-            grid.set_pixel(static_cast<int>(i), ys[i], color);
             if (i + 1 < s.size() && ys[i + 1] >= 0) {
                 int const lo = std::min(ys[i], ys[i + 1]);
                 int const hi = std::max(ys[i], ys[i + 1]);
                 for (int y = lo; y <= hi; ++y) {
                     grid.set_pixel(static_cast<int>(i), y, color);
                 }
-                grid.set_pixel(static_cast<int>(i + 1), ys[i + 1], color);
+            } else {
+                grid.set_pixel(static_cast<int>(i), ys[i], color);
             }
         }
     }
@@ -660,6 +662,9 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     }
 
     std::string out;
+    std::size_t const cell_bytes = 3 + (cfg.colors.empty() ? 0 : 16);
+    out.reserve(static_cast<std::size_t>(cell_rows) *
+        (static_cast<std::size_t>(offset) + 16 + static_cast<std::size_t>(cell_cols) * cell_bytes));
     for (int i = 0; i < cell_rows; ++i) {
         double const label_value = (cell_rows > 1)
             ? maximum - (i * interval / (cell_rows - 1))
@@ -734,6 +739,11 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
     // カテゴリごとに系列分の行を積み重ねる
     std::string out;
+    {
+        std::size_t const max_bar_chars = static_cast<std::size_t>(std::ceil(max_width)) + 1;
+        std::size_t const bar_bytes = cfg.bar_symbol.size() + (cfg.colors.empty() ? 0 : 16);
+        out.reserve(categories * series.size() * (label_width + max_bar_chars * bar_bytes + 1));
+    }
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
         for (std::size_t si = 0; si < series.size(); ++si) {
@@ -845,6 +855,11 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
     // カテゴリごとに系列分の行を積み重ねる
     std::string out;
+    {
+        std::size_t const max_bar_chars = static_cast<std::size_t>(std::ceil(max_width)) + 1;
+        std::size_t const bar_bytes = cfg.bar_symbol.size() + (cfg.colors.empty() ? 0 : 16);
+        out.reserve(categories * series.size() * (label_width + max_bar_chars * bar_bytes + 1));
+    }
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
         for (std::size_t si = 0; si < series.size(); ++si) {
@@ -957,6 +972,12 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
     // 出力を組み立てる (上から下)
     std::string out;
+    {
+        std::size_t const axis_bytes = static_cast<std::size_t>(detail::effective_offset(cfg.offset)) + 24;
+        std::size_t const bar_bytes = cfg.bar_symbol.size() + (cfg.colors.empty() ? 0 : 16) + 1;
+        out.reserve(static_cast<std::size_t>(rows) *
+            (axis_bytes + categories * series.size() * bar_bytes));
+    }
     for (int r = 0; r < rows; ++r) {
         if (r != 0) {
             out += '\n';
@@ -1069,8 +1090,9 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 
     // カテゴリ数 (全系列の最大長)
     std::size_t const categories = detail::max_categories(series);
-    // グリッドのピクセル列数 = 各カテゴリ (系列数×2 + 間隔1)
-    int const cell_cols = static_cast<int>((categories * (series.size() * 2 + 1) + 1) / 2);
+    // グリッドのピクセル列数 = 各カテゴリ (系列数×2) + カテゴリ間間隔 (categories - 1)
+    std::size_t const px_cols = categories > 0 ? categories * (series.size() * 2 + 1) - 1 : 0;
+    int const cell_cols = static_cast<int>((px_cols + 1) / 2);
 
     detail::BrailleGrid grid{cell_rows, cell_cols};
 
@@ -1101,6 +1123,9 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     int const zero_line = has_zero ? (cell_rows - 1 - zero_py / 4) : -1;
 
     std::string out;
+    std::size_t const cell_bytes = 3 + (cfg.colors.empty() ? 0 : 16);
+    out.reserve(static_cast<std::size_t>(cell_rows) *
+        (static_cast<std::size_t>(offset) + 16 + static_cast<std::size_t>(cell_cols) * cell_bytes));
     for (int i = 0; i < cell_rows; ++i) {
         double const label_value = (cell_rows > 1)
             ? maximum - (i * interval / (cell_rows - 1))
