@@ -307,9 +307,12 @@ TEST_CASE("bar / bar_block: 短い棒が大半でも capacity が出力サイズ
     series[0] = 1.0;
     Config cfg;
     cfg.height = 5000.0;
-    for (std::string const& out : {bar(series, cfg), bar_block(series, cfg)}) {
-        CHECK(!out.empty());
-        CHECK(out.capacity() <= out.size() * 2);
+    for (bool const use_color : {false, true}) {
+        cfg.colors = use_color ? ColorList{red} : ColorList{};
+        for (std::string const& out : {bar(series, cfg), bar_block(series, cfg)}) {
+            CHECK(!out.empty());
+            CHECK(out.capacity() <= out.size() * 2);
+        }
     }
 }
 
