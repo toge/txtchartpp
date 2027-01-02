@@ -152,12 +152,33 @@ TEST_CASE("BrailleGrid: fill_vline / append_line_to の境界") {
     CHECK(grid.cell_colors.empty());
     grid.fill_vline(0, 0, 3, red);
     CHECK(grid.cells[0] == 0x47);
+
+    detail::BrailleGrid right{1, 1};
+    right.fill_vline(1, 0, 3, red);
+    CHECK(right.cells[0] == 0xB8);
+
+    detail::BrailleGrid partial{2, 2};
+    partial.fill_vline(0, 2, 5, red);
+    CHECK(partial.cells[0] == 0x03);
+    CHECK(partial.cells[2] == 0x44);
+
+    detail::BrailleGrid clamped{2, 2};
+    clamped.fill_vline(0, -5, 100, {});
+    CHECK(clamped.cells[0] == 0x47);
+    CHECK(clamped.cells[2] == 0x47);
+
+    detail::BrailleGrid out_of_range{1, 1};
+    out_of_range.fill_vline(2, 0, 3, red);
+    CHECK(out_of_range.cells[0] == 0);
+    CHECK(out_of_range.cell_colors.empty());
+
     std::string out = "x";
     grid.append_line_to(out, -1);
     grid.append_line_to(out, 1);
     CHECK(out == "x");
     grid.append_line_to(out, 0);
-    CHECK(out.size() > 1);
+    std::string const expected = "x" + std::string(red) + "\xe2\xa1\x87" + std::string(reset);
+    CHECK(out == expected);
 }
 
 TEST_CASE("不正な format は std::format_error を送出する") {
@@ -330,6 +351,23 @@ TEST_CASE("bar / bar_block: 短い棒が大半でも capacity が出力サイズ
             CHECK(out.capacity() <= out.size() * 2);
         }
     }
+}
+
+TEST_CASE("plot: 色付きでも capacity が出力サイズ相応になる") {
+    std::vector<std::vector<double>> series;
+    for (int si = 0; si < 2; ++si) {
+        std::vector<double> s;
+        for (int i = 0; i < 500; ++i) {
+            s.push_back(std::sin(i * 0.07 + si * 0.5) * 10.0);
+        }
+        series.push_back(std::move(s));
+    }
+    Config cfg;
+    cfg.height = 40.0;
+    cfg.colors = {red, blue};
+    auto const out = plot(series, cfg);
+    CHECK(!out.empty());
+    CHECK(out.capacity() <= out.size() * 2);
 }
 
 TEST_CASE("bar_block: INT_MAX/8 を超える幅は std::invalid_argument を送出する") {

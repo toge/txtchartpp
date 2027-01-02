@@ -305,7 +305,11 @@ struct BrailleGrid {
 
     /** @brief 垂直方向 [lo, hi] のピクセル列 px をセル行単位で描画する */
     void fill_vline(int const px, int lo, int hi, std::string_view const color) {
-        if (px < 0 || px >= cell_cols * 2) {
+        if (px < 0) {
+            return;
+        }
+        int const cx = px / 2;
+        if (cx >= cell_cols) {
             return;
         }
         int const py_limit = cell_rows * 4;
@@ -314,7 +318,6 @@ struct BrailleGrid {
         if (lo > hi) {
             return;
         }
-        int const cx = px / 2;
         int const col_shift = (px % 2) * 4;
         int const cy_first = lo / 4;
         int const cy_last = hi / 4;
@@ -500,14 +503,15 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
 /** @brief 繰り返しバー描画用の最大反復数 */
 constexpr std::size_t bar_repeat_cap = 256;
 
-/** @brief バーシンボルを最大 bar_repeat_cap 個繰り返したバッファを作る */
-[[nodiscard]] inline auto make_bar_buffer(std::string_view const symbol) -> std::string {
+/** @brief バーシンボルを repeats 個繰り返したバッファを作る */
+[[nodiscard]] inline auto make_bar_buffer(std::string_view const symbol, std::size_t const repeats)
+    -> std::string {
     std::string buf;
-    if (symbol.empty()) {
+    if (symbol.empty() || repeats == 0) {
         return buf;
     }
-    buf.reserve(symbol.size() * bar_repeat_cap);
-    for (std::size_t i = 0; i < bar_repeat_cap; ++i) {
+    buf.reserve(symbol.size() * repeats);
+    for (std::size_t i = 0; i < repeats; ++i) {
         buf.append(symbol);
     }
     return buf;
@@ -515,15 +519,17 @@ constexpr std::size_t bar_repeat_cap = 256;
 
 /** @brief バッファからバーシンボルを count 個分直接追記する */
 inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
-                                std::string_view const symbol, std::size_t count) {
+                                std::string_view const symbol, std::size_t const count,
+                                std::size_t const buffer_repeats) {
     std::size_t const sym_len = symbol.size();
-    if (sym_len == 0) {
+    if (sym_len == 0 || buffer_repeats == 0) {
         return;
     }
-    while (count > 0) {
-        std::size_t const take = std::min(count, bar_repeat_cap);
+    std::size_t remaining = count;
+    while (remaining > 0) {
+        std::size_t const take = std::min(remaining, buffer_repeats);
         out.append(bar_buf.data(), take * sym_len);
-        count -= take;
+        remaining -= take;
     }
 }
 
@@ -593,13 +599,30 @@ inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
     if (use_colors) {
         cell_colors.assign(total_rows * plot_cols, std::string_view{});
     }
+    std::size_t drawn_count = 0;
+    std::size_t drawn_bytes = 0;
+    auto const symbol_cell_bytes = [&](unsigned char const symbol_idx,
+                                       std::string_view const color) -> std::size_t {
+        std::size_t bytes = symbols[symbol_idx].size();
+        if (use_colors && !color.empty()) {
+            bytes += color.size() + reset.size();
+        }
+        return bytes;
+    };
     auto const set_cell = [&](int const row, std::size_t const col,
                               unsigned char const symbol_idx, std::string_view const color) {
         std::size_t const idx = static_cast<std::size_t>(row) * plot_cols + col;
+        if (cells[idx] != empty_cell) {
+            std::string_view const old_color = use_colors ? cell_colors[idx] : std::string_view{};
+            drawn_bytes -= symbol_cell_bytes(cells[idx], old_color);
+            --drawn_count;
+        }
         cells[idx] = symbol_idx;
         if (use_colors) {
             cell_colors[idx] = color;
         }
+        drawn_bytes += symbol_cell_bytes(symbol_idx, color);
+        ++drawn_count;
     };
 
     // 最初の値は Y 軸上に印を付ける
@@ -655,19 +678,9 @@ inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
     // 各行を直接組み立て、末尾の空白を除去する
     std::string out;
     {
-        std::size_t max_symbol_bytes = 0;
-        for (auto const& sym : symbols) {
-            max_symbol_bytes = std::max(max_symbol_bytes, sym.size());
-        }
-        std::size_t max_color_extra = 0;
-        if (use_colors) {
-            for (auto const& c : cfg.colors) {
-                max_color_extra = std::max(max_color_extra, c.size() + reset.size());
-            }
-        }
-        std::size_t const estimated = total_rows
-            * (static_cast<std::size_t>(offset) + 16
-               + plot_cols * (max_symbol_bytes + max_color_extra));
+        std::size_t const blank_cells = total_rows * plot_cols - drawn_count;
+        std::size_t const estimated = total_rows * (static_cast<std::size_t>(offset) + 16)
+            + blank_cells + drawn_bytes;
         out.reserve(estimated);
     }
     for (int r = 0; r <= rows; ++r) {
@@ -905,6 +918,7 @@ inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
     bool const has_symbol = !cfg.bar_symbol.empty();
     bool const has_colors = !cfg.colors.empty();
     std::size_t total_bar_bytes = 0;
+    std::size_t max_repeat = 0;
     auto const bar_len = [&](double const v, std::size_t const si) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
@@ -912,7 +926,9 @@ inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
         auto const cv = std::min(std::max(v, minimum), maximum);
         int const len = static_cast<int>(detail::py_round(std::abs(cv) / max_abs * max_width));
         if (len > 0 && has_symbol) {
-            total_bar_bytes += static_cast<std::size_t>(len) * symbol_bytes;
+            auto const ulen = static_cast<std::size_t>(len);
+            max_repeat = std::max(max_repeat, ulen);
+            total_bar_bytes += ulen * symbol_bytes;
             if (has_colors) {
                 total_bar_bytes += color_extras[si];
             }
@@ -935,7 +951,8 @@ inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
             + (total_rows > 0 ? total_rows - 1 : 0) + total_bar_bytes;
         out.reserve(estimated);
     }
-    std::string const bar_buf = detail::make_bar_buffer(cfg.bar_symbol);
+    std::size_t const bar_buf_repeats = std::min(max_repeat, detail::bar_repeat_cap);
+    std::string const bar_buf = detail::make_bar_buffer(cfg.bar_symbol, bar_buf_repeats);
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
         for (std::size_t si = 0; si < series.size(); ++si) {
@@ -957,7 +974,7 @@ inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
                         out.append(color);
                     }
                     detail::append_repeated_bar(out, bar_buf, cfg.bar_symbol,
-                                                static_cast<std::size_t>(len));
+                                                static_cast<std::size_t>(len), bar_buf_repeats);
                     if (!color.empty()) {
                         out.append(reset);
                     }
@@ -1054,6 +1071,7 @@ inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
     bool const has_symbol = !cfg.bar_symbol.empty();
     bool const has_colors = !cfg.colors.empty();
     std::size_t total_bar_bytes = 0;
+    std::size_t max_repeat = 0;
     auto const eighth_len = [&](double const v, std::size_t const si) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
@@ -1064,6 +1082,9 @@ inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
             auto const ulen = static_cast<unsigned>(len);
             std::size_t const full = ulen / 8;
             std::size_t const rem = ulen % 8;
+            if (full > 0 && has_symbol) {
+                max_repeat = std::max(max_repeat, full);
+            }
             total_bar_bytes += full * symbol_bytes + rem_bytes[rem];
             if (has_colors && (has_symbol || rem > 0)) {
                 total_bar_bytes += color_extras[si];
@@ -1087,7 +1108,8 @@ inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
             + (total_rows > 0 ? total_rows - 1 : 0) + total_bar_bytes;
         out.reserve(estimated);
     }
-    std::string const bar_buf = detail::make_bar_buffer(cfg.bar_symbol);
+    std::size_t const bar_buf_repeats = std::min(max_repeat, detail::bar_repeat_cap);
+    std::string const bar_buf = detail::make_bar_buffer(cfg.bar_symbol, bar_buf_repeats);
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
         for (std::size_t si = 0; si < series.size(); ++si) {
@@ -1113,7 +1135,8 @@ inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
                         out.append(color);
                     }
                     if (full > 0 && has_symbol) {
-                        detail::append_repeated_bar(out, bar_buf, cfg.bar_symbol, full);
+                        detail::append_repeated_bar(out, bar_buf, cfg.bar_symbol, full,
+                                                    bar_buf_repeats);
                     }
                     if (rem > 0) {
                         out.append(eighth_blocks[rem - 1]);
