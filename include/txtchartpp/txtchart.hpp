@@ -64,6 +64,7 @@ namespace txtchart::detail {
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <initializer_list>
 #include <limits>
 #include <optional>
@@ -256,30 +257,100 @@ struct BrailleGrid {
         }
     }
 
-    /** @brief 指定したセル行 (cy) を UTF-8 の Braille 文字列に組み立てる */
-    [[nodiscard]] auto render_line(int const cy) const -> std::string {
+    /** @brief 指定したセル行 (cy) を out へ直接追記する */
+    void append_line_to(std::string& out, int const cy) const {
         if (cy < 0 || cy >= cell_rows) {
-            return {};
+            return;
         }
-        std::string out;
-        out.reserve(static_cast<std::size_t>(cell_cols) * 3);
+        std::size_t const row_start = static_cast<std::size_t>(cy) * static_cast<std::size_t>(cell_cols);
+        std::size_t const old_size = out.size();
+        if (cell_colors.empty()) {
+            out.resize(old_size + static_cast<std::size_t>(cell_cols) * 3);
+            char* p = out.data() + old_size;
+            for (int cx = 0; cx < cell_cols; ++cx) {
+                unsigned char const b = cells[row_start + static_cast<std::size_t>(cx)];
+                *p++ = static_cast<char>(0xE2);
+                *p++ = static_cast<char>(0xA0 | (b >> 6));
+                *p++ = static_cast<char>(0x80 | (b & 0x3F));
+            }
+            return;
+        }
+        std::size_t extra = 0;
         for (int cx = 0; cx < cell_cols; ++cx) {
-            std::size_t const idx = static_cast<std::size_t>(cy) * static_cast<std::size_t>(cell_cols)
-                + static_cast<std::size_t>(cx);
-            unsigned char const b = cells[idx];
-            char const ch[3] = {
-                static_cast<char>(0xE2),
-                static_cast<char>(0xA0 | (b >> 6)),
-                static_cast<char>(0x80 | (b & 0x3F)),
-            };
-            if (!cell_colors.empty() && !cell_colors[idx].empty()) {
-                out.append(cell_colors[idx]);
-                out.append(ch, 3);
-                out.append(reset);
-            } else {
-                out.append(ch, 3);
+            auto const& c = cell_colors[row_start + static_cast<std::size_t>(cx)];
+            if (!c.empty()) {
+                extra += c.size() + reset.size();
             }
         }
+        out.resize(old_size + static_cast<std::size_t>(cell_cols) * 3 + extra);
+        char* p = out.data() + old_size;
+        for (int cx = 0; cx < cell_cols; ++cx) {
+            std::size_t const idx = row_start + static_cast<std::size_t>(cx);
+            unsigned char const b = cells[idx];
+            auto const& c = cell_colors[idx];
+            bool const colored = !c.empty();
+            if (colored) {
+                std::memcpy(p, c.data(), c.size());
+                p += c.size();
+            }
+            *p++ = static_cast<char>(0xE2);
+            *p++ = static_cast<char>(0xA0 | (b >> 6));
+            *p++ = static_cast<char>(0x80 | (b & 0x3F));
+            if (colored) {
+                std::memcpy(p, reset.data(), reset.size());
+                p += reset.size();
+            }
+        }
+    }
+
+    /** @brief 垂直方向 [lo, hi] のピクセル列 px をセル行単位で描画する */
+    void fill_vline(int const px, int lo, int hi, std::string_view const color) {
+        if (px < 0 || px >= cell_cols * 2) {
+            return;
+        }
+        int const py_limit = cell_rows * 4;
+        lo = std::max(lo, 0);
+        hi = std::min(hi, py_limit - 1);
+        if (lo > hi) {
+            return;
+        }
+        int const cx = px / 2;
+        int const col_shift = (px % 2) * 4;
+        int const cy_first = lo / 4;
+        int const cy_last = hi / 4;
+        std::size_t idx = static_cast<std::size_t>(cy_first)
+            * static_cast<std::size_t>(cell_cols) + static_cast<std::size_t>(cx);
+        static constexpr unsigned char full_masks[2] = {0x47, 0xB8};
+        for (int cy = cy_first; cy <= cy_last; ++cy) {
+            int const py_low = (cy == cy_first) ? lo : cy * 4;
+            int const py_high = (cy == cy_last) ? hi : cy * 4 + 3;
+            unsigned char mask;
+            if (py_low == cy * 4 && py_high == cy * 4 + 3) {
+                mask = full_masks[px % 2];
+            } else {
+                mask = 0;
+                for (int py = py_low; py <= py_high; ++py) {
+                    int const dot = (3 - (py % 4)) + col_shift;
+                    mask |= static_cast<unsigned char>(
+                        braille_dot_bits[static_cast<std::size_t>(dot)]);
+                }
+            }
+            cells[idx] |= mask;
+            if (!color.empty()) {
+                if (cell_colors.empty()) {
+                    cell_colors.assign(cells.size(), std::string_view{});
+                }
+                cell_colors[idx] = color;
+            }
+            idx += static_cast<std::size_t>(cell_cols);
+        }
+    }
+
+    /** @brief 指定したセル行 (cy) を UTF-8 の Braille 文字列に組み立てる */
+    [[nodiscard]] auto render_line(int const cy) const -> std::string {
+        std::string out;
+        out.reserve(static_cast<std::size_t>(cell_cols) * 3);
+        append_line_to(out, cy);
         return out;
     }
 
@@ -290,7 +361,7 @@ struct BrailleGrid {
             if (cy != cell_rows - 1) {
                 out += '\n';
             }
-            out += render_line(cy);
+            append_line_to(out, cy);
         }
         return out;
     }
@@ -306,18 +377,28 @@ struct BrailleGrid {
 }
 
 /** @brief Y 軸ラベルの書式適用
- * hosted では std::vformat でユーザー指定書式を適用する。
+ * hosted では既定書式 "{:8.2f} " のみ std::to_chars (fixed, 小数 2 桁) の
+ * 高速パスを使い、それ以外の書式は std::vformat で適用する。
  * WASI_MINIMAL モードでは <format> を使えないため、書式指定を無視して
- * std::to_chars (fixed, 小数 2 桁) による既定書式 ("{:8.2f} " 相当) で生成する。
+ * 同様の std::to_chars 固定書式で生成する。
  */
 [[nodiscard]] inline auto format_label(std::string const& format, double const v) -> std::string {
-#if (TXTCHARTPP_WASI_MINIMAL + 0)
+#if !(TXTCHARTPP_WASI_MINIMAL + 0)
+    if (format != "{:8.2f} ") {
+        return std::vformat(format, std::make_format_args(v));
+    }
+#else
     (void)format;
+#endif
     char buf[320];
     auto const res = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed, 2);
     if (res.ec != std::errc{}) {
+#if !(TXTCHARTPP_WASI_MINIMAL + 0)
+        return std::vformat(format, std::make_format_args(v));
+#else
         // 巨大値などでバッファに入らない場合は既定幅の空欄で代替
         return std::string(9, ' ');
+#endif
     }
     std::size_t const len = static_cast<std::size_t>(res.ptr - buf);
     std::size_t constexpr width = 8;  // 既定書式 "{:8.2f} " 相当の右寄せ幅
@@ -329,9 +410,6 @@ struct BrailleGrid {
     s.append(buf, len);
     s.push_back(' ');
     return s;
-#else
-    return std::vformat(format, std::make_format_args(v));
-#endif
 }
 
 /** @brief 事前フォーマットしたラベル・最大幅・各データ点の棒の長さ */
@@ -419,6 +497,36 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     return out;
 }
 
+/** @brief 繰り返しバー描画用の最大反復数 */
+constexpr std::size_t bar_repeat_cap = 256;
+
+/** @brief バーシンボルを最大 bar_repeat_cap 個繰り返したバッファを作る */
+[[nodiscard]] inline auto make_bar_buffer(std::string_view const symbol) -> std::string {
+    std::string buf;
+    if (symbol.empty()) {
+        return buf;
+    }
+    buf.reserve(symbol.size() * bar_repeat_cap);
+    for (std::size_t i = 0; i < bar_repeat_cap; ++i) {
+        buf.append(symbol);
+    }
+    return buf;
+}
+
+/** @brief バッファからバーシンボルを count 個分直接追記する */
+inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
+                                std::string_view const symbol, std::size_t count) {
+    std::size_t const sym_len = symbol.size();
+    if (sym_len == 0) {
+        return;
+    }
+    while (count > 0) {
+        std::size_t const take = std::min(count, bar_repeat_cap);
+        out.append(bar_buf.data(), take * sym_len);
+        count -= take;
+    }
+}
+
 } // namespace detail
 
 /**
@@ -471,36 +579,35 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
         return static_cast<int>(std::clamp(row, 0.0, d_rows));
     };
 
-    // 幅 = offset + 最長系列の長さ
-    std::size_t width = static_cast<std::size_t>(offset);
+    // プロット領域はフラットなセル配列で持つ (シンボル番号 2..9、空セルは 0xFF)
+    std::size_t max_len = 0;
     for (auto const& s : series) {
-        width = std::max(width, static_cast<std::size_t>(offset) + s.size());
+        max_len = std::max(max_len, s.size());
     }
-
-    // 行の初期化
-    std::vector<std::vector<std::string>> result(static_cast<std::size_t>(rows + 1),
-        std::vector<std::string>(width, " "));
-
-    // Y 軸ラベルと軸シンボル
-    for (int r = 0; r <= rows; ++r) {
-        double const label_value = maximum - (static_cast<double>(r) * interval / (rows != 0 ? rows : 1));
-        std::string const label = detail::format_label(cfg.format, label_value);
-        if (!label.empty()) {
-            int const max_col = std::max(offset - 2, 0);
-            std::size_t const col = static_cast<std::size_t>(
-                std::clamp(offset - static_cast<int>(label.size()), 0, max_col));
-            result[static_cast<std::size_t>(r)][col] = label;
+    std::size_t const plot_cols = max_len > 0 ? max_len - 1 : 0;
+    std::size_t const total_rows = static_cast<std::size_t>(rows) + 1;
+    constexpr unsigned char empty_cell = 0xFF;
+    std::vector<unsigned char> cells(total_rows * plot_cols, empty_cell);
+    bool const use_colors = !cfg.colors.empty();
+    std::vector<std::string_view> cell_colors;
+    if (use_colors) {
+        cell_colors.assign(total_rows * plot_cols, std::string_view{});
+    }
+    auto const set_cell = [&](int const row, std::size_t const col,
+                              unsigned char const symbol_idx, std::string_view const color) {
+        std::size_t const idx = static_cast<std::size_t>(row) * plot_cols + col;
+        cells[idx] = symbol_idx;
+        if (use_colors) {
+            cell_colors[idx] = color;
         }
-        result[static_cast<std::size_t>(r)][static_cast<std::size_t>(offset - 1)] =
-            (anchor + static_cast<double>(r) == 0.0) ? symbols[0] : symbols[1];
-    }
+    };
 
     // 最初の値は Y 軸上に印を付ける
+    int first_point_row = -1;
     if (!series[0].empty()) {
         double const d0 = series[0][0];
         if (detail::is_number(d0)) {
-            result[static_cast<std::size_t>(rows - scaled(d0))][static_cast<std::size_t>(offset - 1)] =
-                symbols[0];
+            first_point_row = rows - scaled(d0);
         }
     }
 
@@ -518,13 +625,11 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
                 continue;
             }
             if (!detail::is_number(v0)) {
-                result[static_cast<std::size_t>(rows - scaled(v1))][x + static_cast<std::size_t>(offset)] =
-                    detail::colorize(symbols[2], color);
+                set_cell(rows - scaled(v1), x, 2, color);
                 continue;
             }
             if (!detail::is_number(v1)) {
-                result[static_cast<std::size_t>(rows - scaled(v0))][x + static_cast<std::size_t>(offset)] =
-                    detail::colorize(symbols[3], color);
+                set_cell(rows - scaled(v0), x, 3, color);
                 continue;
             }
 
@@ -532,46 +637,83 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             int const y1 = scaled(v1);
 
             if (y0 == y1) {
-                result[static_cast<std::size_t>(rows - y0)][x + static_cast<std::size_t>(offset)] =
-                    detail::colorize(symbols[4], color);
+                set_cell(rows - y0, x, 4, color);
                 continue;
             }
 
-            result[static_cast<std::size_t>(rows - y1)][x + static_cast<std::size_t>(offset)] =
-                (y0 > y1) ? detail::colorize(symbols[5], color) : detail::colorize(symbols[6], color);
-            result[static_cast<std::size_t>(rows - y0)][x + static_cast<std::size_t>(offset)] =
-                (y0 > y1) ? detail::colorize(symbols[7], color) : detail::colorize(symbols[8], color);
+            set_cell(rows - y1, x, static_cast<unsigned char>(y0 > y1 ? 5 : 6), color);
+            set_cell(rows - y0, x, static_cast<unsigned char>(y0 > y1 ? 7 : 8), color);
 
             int const start = std::min(y0, y1) + 1;
-            int const end = std::max(y0, y1);
-            for (int y = start; y < end; ++y) {
-                result[static_cast<std::size_t>(rows - y)][x + static_cast<std::size_t>(offset)] =
-                    detail::colorize(symbols[9], color);
+            int const end_y = std::max(y0, y1);
+            for (int y = start; y < end_y; ++y) {
+                set_cell(rows - y, x, 9, color);
             }
         }
     }
 
-    // 各行を結合し、末尾の空白を除去する
+    // 各行を直接組み立て、末尾の空白を除去する
     std::string out;
-    std::size_t estimated_size = result.size();
-    for (auto const& row : result) {
-        for (auto const& cell : row) {
-            estimated_size += cell.size();
+    {
+        std::size_t max_symbol_bytes = 0;
+        for (auto const& sym : symbols) {
+            max_symbol_bytes = std::max(max_symbol_bytes, sym.size());
         }
+        std::size_t max_color_extra = 0;
+        if (use_colors) {
+            for (auto const& c : cfg.colors) {
+                max_color_extra = std::max(max_color_extra, c.size() + reset.size());
+            }
+        }
+        std::size_t const estimated = total_rows
+            * (static_cast<std::size_t>(offset) + 16
+               + plot_cols * (max_symbol_bytes + max_color_extra));
+        out.reserve(estimated);
     }
-    out.reserve(estimated_size);
-    for (std::size_t r = 0; r < result.size(); ++r) {
-        std::string line;
-        for (auto const& cell : result[r]) {
-            line += cell;
-        }
-        while (!line.empty() && line.back() == ' ') {
-            line.pop_back();
-        }
+    for (int r = 0; r <= rows; ++r) {
         if (r != 0) {
             out += '\n';
         }
-        out += line;
+        std::size_t const row_start = out.size();
+        double const label_value = maximum
+            - (static_cast<double>(r) * interval / (rows != 0 ? rows : 1));
+        std::string const label = detail::format_label(cfg.format, label_value);
+        int const max_col = std::max(offset - 2, 0);
+        int const col = std::clamp(offset - static_cast<int>(label.size()), 0, max_col);
+        if (!label.empty()) {
+            out.append(static_cast<std::size_t>(col), ' ');
+            out.append(label);
+            int const between = offset - col - 2;
+            if (between > 0) {
+                out.append(static_cast<std::size_t>(between), ' ');
+            }
+        } else {
+            out.append(static_cast<std::size_t>(offset - 1), ' ');
+        }
+        bool const is_zero_row = (anchor + static_cast<double>(r) == 0.0);
+        bool const is_first_point = (r == first_point_row);
+        out.append((is_zero_row || is_first_point) ? symbols[0] : symbols[1]);
+
+        std::size_t const row_base = static_cast<std::size_t>(r) * plot_cols;
+        for (std::size_t x = 0; x < plot_cols; ++x) {
+            std::size_t const idx = row_base + x;
+            unsigned char const cell = cells[idx];
+            if (cell == empty_cell) {
+                out += ' ';
+                continue;
+            }
+            bool const colored = use_colors && !cell_colors[idx].empty();
+            if (colored) {
+                out.append(cell_colors[idx]);
+            }
+            out.append(symbols[cell]);
+            if (colored) {
+                out.append(reset);
+            }
+        }
+        while (out.size() > row_start && out.back() == ' ') {
+            out.pop_back();
+        }
     }
     return out;
 }
@@ -658,27 +800,21 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
         auto const& s = series[si];
         std::string_view const color = cfg.colors.empty() ? std::string_view{}
                                                           : cfg.colors[si % cfg.colors.size()];
-        // 各点のピクセル行を求める (NaN は -1)
-        std::vector<int> ys(s.size(), -1);
+        // 点と線分を 1 パスで描画 (NaN はスキップ)
+        int y = (s.size() > 0 && detail::is_number(s[0])) ? scaled(s[0]) : -1;
         for (std::size_t i = 0; i < s.size(); ++i) {
-            if (detail::is_number(s[i])) {
-                ys[i] = scaled(s[i]);
-            }
-        }
-        // 点と線分を描画
-        for (std::size_t i = 0; i < s.size(); ++i) {
-            if (ys[i] < 0) {
-                continue;
-            }
-            if (i + 1 < s.size() && ys[i + 1] >= 0) {
-                int const lo = std::min(ys[i], ys[i + 1]);
-                int const hi = std::max(ys[i], ys[i + 1]);
-                for (int y = lo; y <= hi; ++y) {
-                    grid.set_pixel(static_cast<int>(i), y, color);
+            int const next_y = (i + 1 < s.size() && detail::is_number(s[i + 1]))
+                ? scaled(s[i + 1]) : -1;
+            if (y >= 0) {
+                if (next_y >= 0) {
+                    int const lo = std::min(y, next_y);
+                    int const hi = std::max(y, next_y);
+                    grid.fill_vline(static_cast<int>(i), lo, hi, color);
+                } else {
+                    grid.fill_vline(static_cast<int>(i), y, y, color);
                 }
-            } else {
-                grid.set_pixel(static_cast<int>(i), ys[i], color);
             }
+            y = next_y;
         }
     }
 
@@ -703,16 +839,14 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             : maximum;
         std::string const label = detail::format_label(cfg.format, label_value);
 
-        std::string const axis_symbol = (i == zero_line) ? symbols[0] : symbols[1];
-
-        int const col = std::max(offset - static_cast<int>(label.size()), 0);
-        std::string left_part = std::string(static_cast<std::size_t>(col), ' ') + label;
-        left_part += axis_symbol;
-
         if (i != 0) {
             out += '\n';
         }
-        out += left_part + grid.render_line(cell_rows - 1 - i);
+        int const col = std::max(offset - static_cast<int>(label.size()), 0);
+        out.append(static_cast<std::size_t>(col), ' ');
+        out.append(label);
+        out.append((i == zero_line) ? symbols[0] : symbols[1]);
+        grid.append_line_to(out, cell_rows - 1 - i);
     }
     return out;
 }
@@ -801,6 +935,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             + (total_rows > 0 ? total_rows - 1 : 0) + total_bar_bytes;
         out.reserve(estimated);
     }
+    std::string const bar_buf = detail::make_bar_buffer(cfg.bar_symbol);
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
         for (std::size_t si = 0; si < series.size(); ++si) {
@@ -810,23 +945,25 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             first = false;
             auto const& s = series[si];
             double const v = (c < s.size()) ? s[c] : std::numeric_limits<double>::quiet_NaN();
-            std::string row;
             if (detail::is_number(v)) {
                 std::string const& label = labels[c * series.size() + si];
-                row += std::string(label_width - label.size(), ' ') + label;
-                std::string_view const color = cfg.colors.empty() ? std::string_view{}
-                                                                  : cfg.colors[si % cfg.colors.size()];
-                std::string bar_str;
+                out.append(label_width - label.size(), ' ');
+                out.append(label);
                 int const len = lengths[c * series.size() + si];
-                for (int i = 0; i < len; ++i) {
-                    bar_str += cfg.bar_symbol;
-                }
-                out += row;
-                if (!bar_str.empty()) {
-                    out += detail::colorize(bar_str, color);
+                if (len > 0 && has_symbol) {
+                    std::string_view const color = cfg.colors.empty() ? std::string_view{}
+                                                                      : cfg.colors[si % cfg.colors.size()];
+                    if (!color.empty()) {
+                        out.append(color);
+                    }
+                    detail::append_repeated_bar(out, bar_buf, cfg.bar_symbol,
+                                                static_cast<std::size_t>(len));
+                    if (!color.empty()) {
+                        out.append(reset);
+                    }
                 }
             } else {
-                out += std::string(label_width, ' ');
+                out.append(label_width, ' ');
             }
         }
     }
@@ -950,6 +1087,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             + (total_rows > 0 ? total_rows - 1 : 0) + total_bar_bytes;
         out.reserve(estimated);
     }
+    std::string const bar_buf = detail::make_bar_buffer(cfg.bar_symbol);
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
         for (std::size_t si = 0; si < series.size(); ++si) {
@@ -959,29 +1097,33 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             first = false;
             auto const& s = series[si];
             double const v = (c < s.size()) ? s[c] : std::numeric_limits<double>::quiet_NaN();
-            std::string row;
             if (detail::is_number(v)) {
                 std::string const& label = labels[c * series.size() + si];
-                row += std::string(label_width - label.size(), ' ') + label;
-                std::string_view const color = cfg.colors.empty() ? std::string_view{}
-                                                                  : cfg.colors[si % cfg.colors.size()];
-                std::string bar_str;
+                out.append(label_width - label.size(), ' ');
+                out.append(label);
                 int const len = lengths[c * series.size() + si];
                 auto const ulen = static_cast<unsigned>(len);
                 std::size_t const full = ulen / 8;
                 std::size_t const rem = ulen % 8;
-                for (std::size_t i = 0; i < full; ++i) {
-                    bar_str += cfg.bar_symbol;
-                }
-                if (rem > 0) {
-                    bar_str += eighth_blocks[static_cast<std::size_t>(rem - 1)];
-                }
-                out += row;
-                if (!bar_str.empty()) {
-                    out += detail::colorize(bar_str, color);
+                bool const has_bar = (full > 0 && has_symbol) || rem > 0;
+                if (has_bar) {
+                    std::string_view const color = cfg.colors.empty() ? std::string_view{}
+                                                                      : cfg.colors[si % cfg.colors.size()];
+                    if (!color.empty()) {
+                        out.append(color);
+                    }
+                    if (full > 0 && has_symbol) {
+                        detail::append_repeated_bar(out, bar_buf, cfg.bar_symbol, full);
+                    }
+                    if (rem > 0) {
+                        out.append(eighth_blocks[rem - 1]);
+                    }
+                    if (!color.empty()) {
+                        out.append(reset);
+                    }
                 }
             } else {
-                out += std::string(label_width, ' ');
+                out.append(label_width, ' ');
             }
         }
     }
@@ -1069,6 +1211,26 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
         out.reserve(static_cast<std::size_t>(rows) *
             (axis_bytes + categories * series.size() * bar_bytes));
     }
+    // 各セルの描画行範囲と系列ごとの色付きバー文字列を事前計算する
+    struct BarRange { int lo; int hi; };
+    std::vector<BarRange> ranges(categories * series.size(), BarRange{1, 0});
+    for (std::size_t c = 0; c < categories; ++c) {
+        for (std::size_t si = 0; si < series.size(); ++si) {
+            auto const& s = series[si];
+            if (c < s.size() && detail::is_number(s[c])) {
+                int const y = scaled(s[c]);
+                ranges[c * series.size() + si] = {std::min(y, baseline_y), std::max(y, baseline_y)};
+            }
+        }
+    }
+    std::vector<std::string> bar_cells(series.size());
+    for (std::size_t si = 0; si < series.size(); ++si) {
+        std::string_view const color = cfg.colors.empty() ? std::string_view{}
+                                                          : cfg.colors[si % cfg.colors.size()];
+        bar_cells[si] = detail::colorize(cfg.bar_symbol, color);
+    }
+    int const offset = detail::effective_offset(cfg.offset);
+
     for (int r = 0; r < rows; ++r) {
         if (r != 0) {
             out += '\n';
@@ -1077,25 +1239,17 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
         double const label_value = maximum - (r * interval / (rows > 1 ? rows - 1 : 1));
         std::string const label = detail::format_label(cfg.format, label_value);
         int const label_len = static_cast<int>(label.size());
-        int const margin = std::max(detail::effective_offset(cfg.offset) - label_len, 0);
-        out += std::string(static_cast<std::size_t>(margin), ' ') + label;
-        out += (r == zero_y) ? cfg.symbols[0] : cfg.symbols[1];
+        int const margin = std::max(offset - label_len, 0);
+        out.append(static_cast<std::size_t>(margin), ' ');
+        out.append(label);
+        out.append((r == zero_y) ? cfg.symbols[0] : cfg.symbols[1]);
 
         // カテゴリごとの棒
         for (std::size_t c = 0; c < categories; ++c) {
             for (std::size_t si = 0; si < series.size(); ++si) {
-                auto const& s = series[si];
-                if (c < s.size() && detail::is_number(s[c])) {
-                    int const y = scaled(s[c]);
-                    int const lo = std::min(y, baseline_y);
-                    int const hi = std::max(y, baseline_y);
-                    if (r >= lo && r <= hi) {
-                        std::string_view const color = cfg.colors.empty() ? std::string_view{}
-                                                                         : cfg.colors[si % cfg.colors.size()];
-                        out += detail::colorize(cfg.bar_symbol, color);
-                    } else {
-                        out += ' ';
-                    }
+                BarRange const range = ranges[c * series.size() + si];
+                if (r >= range.lo && r <= range.hi) {
+                    out.append(bar_cells[si]);
                 } else {
                     out += ' ';
                 }
@@ -1201,10 +1355,8 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             int const x0 = static_cast<int>(c * (series.size() * 2 + 1) + si * 2);
             std::string_view const color = cfg.colors.empty() ? std::string_view{}
                                                              : cfg.colors[si % cfg.colors.size()];
-            for (int y = lo; y <= hi; ++y) {
-                grid.set_pixel(x0, y, color);
-                grid.set_pixel(x0 + 1, y, color);
-            }
+            grid.fill_vline(x0, lo, hi, color);
+            grid.fill_vline(x0 + 1, lo, hi, color);
         }
     }
 
@@ -1223,16 +1375,14 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
             : maximum;
         std::string const label = detail::format_label(cfg.format, label_value);
 
-        std::string const axis_symbol = (i == zero_line) ? symbols[0] : symbols[1];
-
-        int const col = std::max(offset - static_cast<int>(label.size()), 0);
-        std::string left_part = std::string(static_cast<std::size_t>(col), ' ') + label;
-        left_part += axis_symbol;
-
         if (i != 0) {
             out += '\n';
         }
-        out += left_part + grid.render_line(cell_rows - 1 - i);
+        int const col = std::max(offset - static_cast<int>(label.size()), 0);
+        out.append(static_cast<std::size_t>(col), ' ');
+        out.append(label);
+        out.append((i == zero_line) ? symbols[0] : symbols[1]);
+        grid.append_line_to(out, cell_rows - 1 - i);
     }
     return out;
 }

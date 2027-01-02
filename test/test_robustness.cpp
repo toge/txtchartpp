@@ -144,6 +144,22 @@ TEST_CASE("BrailleGrid: 負座標は無視され色配列も確保しない") {
     CHECK(grid.cell_colors.empty());
 }
 
+TEST_CASE("BrailleGrid: fill_vline / append_line_to の境界") {
+    detail::BrailleGrid grid{1, 1};
+    grid.fill_vline(-1, 0, 10, red);
+    grid.fill_vline(0, 10, 0, red);
+    CHECK(grid.cells[0] == 0);
+    CHECK(grid.cell_colors.empty());
+    grid.fill_vline(0, 0, 3, red);
+    CHECK(grid.cells[0] == 0x47);
+    std::string out = "x";
+    grid.append_line_to(out, -1);
+    grid.append_line_to(out, 1);
+    CHECK(out == "x");
+    grid.append_line_to(out, 0);
+    CHECK(out.size() > 1);
+}
+
 TEST_CASE("不正な format は std::format_error を送出する") {
     auto const series = std::vector<double>{1, 2, 3, 4};
     auto const multi = std::vector<std::vector<double>>{series, {4, 3, 2, 1}};
