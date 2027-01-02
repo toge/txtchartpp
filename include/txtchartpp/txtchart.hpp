@@ -323,6 +323,10 @@ struct BrailleGrid {
         int const cy_last = hi / 4;
         std::size_t idx = static_cast<std::size_t>(cy_first)
             * static_cast<std::size_t>(cell_cols) + static_cast<std::size_t>(cx);
+        bool const colored = !color.empty();
+        if (colored && cell_colors.empty()) {
+            cell_colors.assign(cells.size(), std::string_view{});
+        }
         static constexpr unsigned char full_masks[2] = {0x47, 0xB8};
         for (int cy = cy_first; cy <= cy_last; ++cy) {
             int const py_low = (cy == cy_first) ? lo : cy * 4;
@@ -339,10 +343,7 @@ struct BrailleGrid {
                 }
             }
             cells[idx] |= mask;
-            if (!color.empty()) {
-                if (cell_colors.empty()) {
-                    cell_colors.assign(cells.size(), std::string_view{});
-                }
+            if (colored) {
                 cell_colors[idx] = color;
             }
             idx += static_cast<std::size_t>(cell_cols);
@@ -387,7 +388,7 @@ struct BrailleGrid {
  */
 [[nodiscard]] inline auto format_label(std::string const& format, double const v) -> std::string {
 #if !(TXTCHARTPP_WASI_MINIMAL + 0)
-    if (format != "{:8.2f} ") {
+    if (format != "{:8.2f} " || !is_number(v)) {
         return std::vformat(format, std::make_format_args(v));
     }
 #else
@@ -708,7 +709,11 @@ inline void append_repeated_bar(std::string& out, std::string const& bar_buf,
         out.append((is_zero_row || is_first_point) ? symbols[0] : symbols[1]);
 
         std::size_t const row_base = static_cast<std::size_t>(r) * plot_cols;
-        for (std::size_t x = 0; x < plot_cols; ++x) {
+        std::size_t last = plot_cols;
+        while (last > 0 && cells[row_base + last - 1] == empty_cell) {
+            --last;
+        }
+        for (std::size_t x = 0; x < last; ++x) {
             std::size_t const idx = row_base + x;
             unsigned char const cell = cells[idx];
             if (cell == empty_cell) {

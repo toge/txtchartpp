@@ -11,13 +11,15 @@
  */
 #include <catch2/catch_all.hpp>
 
-#include <format>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "txtchartpp/txtchart.hpp"
+#if !(TXTCHARTPP_WASI_MINIMAL + 0)
+#include <format>
+#endif
 
 using namespace txtchart;
 
@@ -303,6 +305,7 @@ TEST_CASE("API: 初期化子リストで単一系列を渡せる") {
 }
 
 
+#if !(TXTCHARTPP_WASI_MINIMAL + 0)
 TEST_CASE("format_label: 既定書式は std::vformat とバイト単位で一致する") {
     double const values[] = {
         0.0, -0.0, 1.0, -1.0, 2.675, 1.005, -1.005, 0.005, 0.015, 0.025,
@@ -310,12 +313,14 @@ TEST_CASE("format_label: 既定書式は std::vformat とバイト単位で一�
         std::numeric_limits<double>::infinity(),
         -std::numeric_limits<double>::infinity(),
         std::numeric_limits<double>::quiet_NaN(),
+        -std::numeric_limits<double>::quiet_NaN(),
     };
     for (double const v : values) {
         auto const expected = std::vformat("{:8.2f} ", std::make_format_args(v));
         CHECK(detail::format_label("{:8.2f} ", v) == expected);
     }
 }
+#endif
 
 TEST_CASE("API: 256 セルを超える長い棒と複数文字シンボル") {
     auto cfg = Config{};
