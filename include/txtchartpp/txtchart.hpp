@@ -334,23 +334,33 @@ struct BrailleGrid {
 #endif
 }
 
-/** @brief 全データ点のラベルを事前にフォーマットし、最大幅とともに返す */
-[[nodiscard]] inline auto format_labels(SeriesView const series, std::size_t const categories,
-                                        std::string const& format)
-    -> std::pair<std::vector<std::string>, std::size_t> {
-    std::vector<std::string> labels(categories * series.size());
+/** @brief 事前フォーマットしたラベル・最大幅・各データ点の棒の長さ */
+struct FormattedLabels {
+    std::vector<std::string> labels;
+    std::vector<int> lengths;
     std::size_t max_width = 0;
+};
+
+/** @brief 全データ点のラベルを事前にフォーマットし、最大幅と棒の長さを返す */
+template <class LengthFn>
+[[nodiscard]] inline auto format_labels(SeriesView const series, std::size_t const categories,
+                                        std::string const& format, LengthFn&& length_fn)
+    -> FormattedLabels {
+    FormattedLabels result;
+    result.labels.resize(categories * series.size());
+    result.lengths.assign(categories * series.size(), 0);
     for (std::size_t c = 0; c < categories; ++c) {
         for (std::size_t si = 0; si < series.size(); ++si) {
             auto const& s = series[si];
             if (c < s.size() && is_number(s[c])) {
-                auto& lbl = labels[c * series.size() + si];
-                lbl = format_label(format, s[c]);
-                max_width = std::max(max_width, lbl.size());
+                std::size_t const idx = c * series.size() + si;
+                result.labels[idx] = format_label(format, s[c]);
+                result.max_width = std::max(result.max_width, result.labels[idx].size());
+                result.lengths[idx] = length_fn(s[c], si);
             }
         }
     }
-    return {std::move(labels), max_width};
+    return result;
 }
 
 /** @brief Y 軸ラベル用オフセットの下限を保証する */
@@ -742,33 +752,54 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     // カテゴリ数 (全系列の最大長)
     std::size_t const categories = detail::max_categories(series);
 
-    // ラベルを 1 回だけフォーマットし、最大幅を求める
-    auto [labels, label_width] = detail::format_labels(series, categories, cfg.format);
-    label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
-
     // バーの長さ (文字数)。ゼロを基準に絶対値を最大長へ比例配分する。
     // 範囲外はクランプし、負値は絶対値の長さで描画する (符号はラベルで示す)。
     double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
     double const max_width = cfg.height.value_or(std::max(max_abs, 1.0));
     detail::validate_dimension(max_width, "The effective bar width must be finite and within range.");
-    auto const bar_len = [&](double const v) -> int {
+    std::vector<std::size_t> color_extras;
+    if (!cfg.colors.empty()) {
+        color_extras.assign(series.size(), 0);
+        for (std::size_t si = 0; si < series.size(); ++si) {
+            auto const color = cfg.colors[si % cfg.colors.size()];
+            if (!color.empty()) {
+                color_extras[si] = color.size() + reset.size();
+            }
+        }
+    }
+    std::size_t const symbol_bytes = cfg.bar_symbol.size();
+    bool const has_symbol = !cfg.bar_symbol.empty();
+    bool const has_colors = !cfg.colors.empty();
+    std::size_t total_bar_bytes = 0;
+    auto const bar_len = [&](double const v, std::size_t const si) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
         }
         auto const cv = std::min(std::max(v, minimum), maximum);
-        return static_cast<int>(detail::py_round(std::abs(cv) / max_abs * max_width));
+        int const len = static_cast<int>(detail::py_round(std::abs(cv) / max_abs * max_width));
+        if (len > 0 && has_symbol) {
+            total_bar_bytes += static_cast<std::size_t>(len) * symbol_bytes;
+            if (has_colors) {
+                total_bar_bytes += color_extras[si];
+            }
+        }
+        return len;
     };
+
+    // ラベルと棒の長さを 1 回の走査で求める
+    auto const formatted = detail::format_labels(series, categories, cfg.format, bar_len);
+    auto const& labels = formatted.labels;
+    auto const& lengths = formatted.lengths;
+    std::size_t const label_width = formatted.max_width
+        + static_cast<std::size_t>(detail::effective_offset(cfg.offset));
 
     // カテゴリごとに系列分の行を積み重ねる
     std::string out;
     {
-        std::size_t const max_bar_chars =
-            (max_abs <= 0.0 || max_width <= 0.0)
-                ? 0
-                : static_cast<std::size_t>(std::ceil(max_width)) + 1;
-        std::size_t const color_bytes = cfg.colors.empty() ? 0 : 16;
-        out.reserve(categories * series.size() *
-            (label_width + max_bar_chars * cfg.bar_symbol.size() + color_bytes + 1));
+        std::size_t const total_rows = categories * series.size();
+        std::size_t const estimated = total_rows * label_width
+            + (total_rows > 0 ? total_rows - 1 : 0) + total_bar_bytes;
+        out.reserve(estimated);
     }
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
@@ -786,7 +817,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
                 std::string_view const color = cfg.colors.empty() ? std::string_view{}
                                                                   : cfg.colors[si % cfg.colors.size()];
                 std::string bar_str;
-                int const len = bar_len(v);
+                int const len = lengths[c * series.size() + si];
                 for (int i = 0; i < len; ++i) {
                     bar_str += cfg.bar_symbol;
                 }
@@ -859,10 +890,6 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     // カテゴリ数 (全系列の最大長)
     std::size_t const categories = detail::max_categories(series);
 
-    // ラベルを 1 回だけフォーマットし、最大幅を求める
-    auto [labels, label_width] = detail::format_labels(series, categories, cfg.format);
-    label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
-
     // バーの長さ (1/8 セル単位)。ブロック要素 (U+258F..U+2588) は 1 セルを 8 段階に分割できる。
     // ゼロを基準に絶対値を最大長へ比例配分し、範囲外はクランプする。
     static constexpr std::array<std::string_view, 8> eighth_blocks = {
@@ -872,24 +899,56 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     double const max_width = cfg.height.value_or(std::max(max_abs, 1.0));
     detail::validate_dimension(max_width, "The effective bar width must be finite and within range.",
         static_cast<double>(std::numeric_limits<int>::max() / 8));
-    auto const eighth_len = [&](double const v) -> int {
+    std::vector<std::size_t> color_extras;
+    if (!cfg.colors.empty()) {
+        color_extras.assign(series.size(), 0);
+        for (std::size_t si = 0; si < series.size(); ++si) {
+            auto const color = cfg.colors[si % cfg.colors.size()];
+            if (!color.empty()) {
+                color_extras[si] = color.size() + reset.size();
+            }
+        }
+    }
+    std::array<std::size_t, 8> rem_bytes{};
+    for (std::size_t i = 1; i < rem_bytes.size(); ++i) {
+        rem_bytes[i] = eighth_blocks[i - 1].size();
+    }
+    std::size_t const symbol_bytes = cfg.bar_symbol.size();
+    bool const has_symbol = !cfg.bar_symbol.empty();
+    bool const has_colors = !cfg.colors.empty();
+    std::size_t total_bar_bytes = 0;
+    auto const eighth_len = [&](double const v, std::size_t const si) -> int {
         if (max_abs <= 0.0 || max_width <= 0.0) {
             return 0;
         }
         auto const cv = std::min(std::max(v, minimum), maximum);
-        return static_cast<int>(detail::py_round(std::abs(cv) / max_abs * max_width * 8.0));
+        int const len = static_cast<int>(detail::py_round(std::abs(cv) / max_abs * max_width * 8.0));
+        if (len > 0) {
+            auto const ulen = static_cast<unsigned>(len);
+            std::size_t const full = ulen / 8;
+            std::size_t const rem = ulen % 8;
+            total_bar_bytes += full * symbol_bytes + rem_bytes[rem];
+            if (has_colors && (has_symbol || rem > 0)) {
+                total_bar_bytes += color_extras[si];
+            }
+        }
+        return len;
     };
+
+    // ラベルと棒の長さを 1 回の走査で求める
+    auto const formatted = detail::format_labels(series, categories, cfg.format, eighth_len);
+    auto const& labels = formatted.labels;
+    auto const& lengths = formatted.lengths;
+    std::size_t const label_width = formatted.max_width
+        + static_cast<std::size_t>(detail::effective_offset(cfg.offset));
 
     // カテゴリごとに系列分の行を積み重ねる
     std::string out;
     {
-        std::size_t const max_bar_chars =
-            (max_abs <= 0.0 || max_width <= 0.0)
-                ? 0
-                : static_cast<std::size_t>(std::ceil(max_width)) + 1;
-        std::size_t const color_bytes = cfg.colors.empty() ? 0 : 16;
-        out.reserve(categories * series.size() *
-            (label_width + max_bar_chars * cfg.bar_symbol.size() + color_bytes + 1));
+        std::size_t const total_rows = categories * series.size();
+        std::size_t const estimated = total_rows * label_width
+            + (total_rows > 0 ? total_rows - 1 : 0) + total_bar_bytes;
+        out.reserve(estimated);
     }
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
@@ -907,10 +966,11 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
                 std::string_view const color = cfg.colors.empty() ? std::string_view{}
                                                                   : cfg.colors[si % cfg.colors.size()];
                 std::string bar_str;
-                int const len = eighth_len(v);
-                int const full = len / 8;
-                int const rem = len % 8;
-                for (int i = 0; i < full; ++i) {
+                int const len = lengths[c * series.size() + si];
+                auto const ulen = static_cast<unsigned>(len);
+                std::size_t const full = ulen / 8;
+                std::size_t const rem = ulen % 8;
+                for (std::size_t i = 0; i < full; ++i) {
                     bar_str += cfg.bar_symbol;
                 }
                 if (rem > 0) {
