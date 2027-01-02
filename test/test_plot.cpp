@@ -11,6 +11,7 @@
  */
 #include <catch2/catch_all.hpp>
 
+#include <format>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -299,4 +300,32 @@ TEST_CASE("API: 初期化子リストで単一系列を渡せる") {
     CHECK(bar_block({1.0, 2.0, 3.0, 4.0}) == bar_block(vec));
     CHECK(vbar({1.0, 2.0, 3.0, 4.0}) == vbar(vec));
     CHECK(vbar_braille({1.0, 2.0, 3.0, 4.0}) == vbar_braille(vec));
+}
+
+
+TEST_CASE("format_label: 既定書式は std::vformat とバイト単位で一致する") {
+    double const values[] = {
+        0.0, -0.0, 1.0, -1.0, 2.675, 1.005, -1.005, 0.005, 0.015, 0.025,
+        99999999.995, 123456.789, 1e20, -1e20, 1e308, -1e308,
+        std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(),
+        std::numeric_limits<double>::quiet_NaN(),
+    };
+    for (double const v : values) {
+        auto const expected = std::vformat("{:8.2f} ", std::make_format_args(v));
+        CHECK(detail::format_label("{:8.2f} ", v) == expected);
+    }
+}
+
+TEST_CASE("API: 256 セルを超える長い棒と複数文字シンボル") {
+    auto cfg = Config{};
+    cfg.height = 300.0;
+    cfg.bar_symbol = "ab";
+    std::string expected(3, ' ');
+    expected += "    1.00 ";
+    for (int i = 0; i < 300; ++i) {
+        expected += "ab";
+    }
+    CHECK(bar(std::vector<double>{1.0}, cfg) == expected);
+    CHECK(bar_block(std::vector<double>{1.0}, cfg) == expected);
 }
