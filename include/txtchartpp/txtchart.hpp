@@ -334,19 +334,23 @@ struct BrailleGrid {
 #endif
 }
 
-/** @brief 全データ点のラベルを事前にフォーマットし、最大幅とともに返す */
+/** @brief 全データ点のラベルを事前にフォーマットし、最大幅と棒の長さを返す */
+template <class LengthFn>
 [[nodiscard]] inline auto format_labels(SeriesView const series, std::size_t const categories,
-                                        std::string const& format)
+                                        std::string const& format, std::vector<int>& lengths,
+                                        LengthFn&& length_fn)
     -> std::pair<std::vector<std::string>, std::size_t> {
     std::vector<std::string> labels(categories * series.size());
+    lengths.assign(categories * series.size(), 0);
     std::size_t max_width = 0;
     for (std::size_t c = 0; c < categories; ++c) {
         for (std::size_t si = 0; si < series.size(); ++si) {
             auto const& s = series[si];
             if (c < s.size() && is_number(s[c])) {
-                auto& lbl = labels[c * series.size() + si];
-                lbl = format_label(format, s[c]);
-                max_width = std::max(max_width, lbl.size());
+                std::size_t const idx = c * series.size() + si;
+                labels[idx] = format_label(format, s[c]);
+                max_width = std::max(max_width, labels[idx].size());
+                lengths[idx] = length_fn(s[c]);
             }
         }
     }
@@ -742,10 +746,6 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     // カテゴリ数 (全系列の最大長)
     std::size_t const categories = detail::max_categories(series);
 
-    // ラベルを 1 回だけフォーマットし、最大幅を求める
-    auto [labels, label_width] = detail::format_labels(series, categories, cfg.format);
-    label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
-
     // バーの長さ (文字数)。ゼロを基準に絶対値を最大長へ比例配分する。
     // 範囲外はクランプし、負値は絶対値の長さで描画する (符号はラベルで示す)。
     double const max_abs = std::max(std::abs(minimum), std::abs(maximum));
@@ -759,16 +759,34 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
         return static_cast<int>(detail::py_round(std::abs(cv) / max_abs * max_width));
     };
 
+    // ラベルと棒の長さを 1 回の走査で求める
+    std::vector<int> lengths;
+    auto [labels, label_width] = detail::format_labels(series, categories, cfg.format, lengths, bar_len);
+    label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
+
     // カテゴリごとに系列分の行を積み重ねる
     std::string out;
     {
-        std::size_t const max_bar_chars =
-            (max_abs <= 0.0 || max_width <= 0.0)
-                ? 0
-                : static_cast<std::size_t>(std::ceil(max_width)) + 1;
-        std::size_t const color_bytes = cfg.colors.empty() ? 0 : 16;
-        out.reserve(categories * series.size() *
-            (label_width + max_bar_chars * cfg.bar_symbol.size() + color_bytes + 1));
+        std::size_t const total_rows = categories * series.size();
+        std::size_t estimated = total_rows * label_width;
+        if (total_rows > 0) {
+            estimated += total_rows - 1;
+        }
+        for (std::size_t c = 0; c < categories; ++c) {
+            for (std::size_t si = 0; si < series.size(); ++si) {
+                int const len = lengths[c * series.size() + si];
+                if (len > 0 && !cfg.bar_symbol.empty()) {
+                    estimated += static_cast<std::size_t>(len) * cfg.bar_symbol.size();
+                    std::string_view const color = cfg.colors.empty()
+                        ? std::string_view{}
+                        : cfg.colors[si % cfg.colors.size()];
+                    if (!color.empty()) {
+                        estimated += color.size() + reset.size();
+                    }
+                }
+            }
+        }
+        out.reserve(estimated);
     }
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
@@ -786,7 +804,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
                 std::string_view const color = cfg.colors.empty() ? std::string_view{}
                                                                   : cfg.colors[si % cfg.colors.size()];
                 std::string bar_str;
-                int const len = bar_len(v);
+                int const len = lengths[c * series.size() + si];
                 for (int i = 0; i < len; ++i) {
                     bar_str += cfg.bar_symbol;
                 }
@@ -859,10 +877,6 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
     // カテゴリ数 (全系列の最大長)
     std::size_t const categories = detail::max_categories(series);
 
-    // ラベルを 1 回だけフォーマットし、最大幅を求める
-    auto [labels, label_width] = detail::format_labels(series, categories, cfg.format);
-    label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
-
     // バーの長さ (1/8 セル単位)。ブロック要素 (U+258F..U+2588) は 1 セルを 8 段階に分割できる。
     // ゼロを基準に絶対値を最大長へ比例配分し、範囲外はクランプする。
     static constexpr std::array<std::string_view, 8> eighth_blocks = {
@@ -880,16 +894,42 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
         return static_cast<int>(detail::py_round(std::abs(cv) / max_abs * max_width * 8.0));
     };
 
+    // ラベルと棒の長さを 1 回の走査で求める
+    std::vector<int> lengths;
+    auto [labels, label_width] = detail::format_labels(series, categories, cfg.format, lengths, eighth_len);
+    label_width += static_cast<std::size_t>(detail::effective_offset(cfg.offset));
+
     // カテゴリごとに系列分の行を積み重ねる
     std::string out;
     {
-        std::size_t const max_bar_chars =
-            (max_abs <= 0.0 || max_width <= 0.0)
-                ? 0
-                : static_cast<std::size_t>(std::ceil(max_width)) + 1;
-        std::size_t const color_bytes = cfg.colors.empty() ? 0 : 16;
-        out.reserve(categories * series.size() *
-            (label_width + max_bar_chars * cfg.bar_symbol.size() + color_bytes + 1));
+        std::size_t const total_rows = categories * series.size();
+        std::size_t estimated = total_rows * label_width;
+        if (total_rows > 0) {
+            estimated += total_rows - 1;
+        }
+        for (std::size_t c = 0; c < categories; ++c) {
+            for (std::size_t si = 0; si < series.size(); ++si) {
+                int const len = lengths[c * series.size() + si];
+                if (len > 0) {
+                    int const full = len / 8;
+                    int const rem = len % 8;
+                    bool const has_bar = (full > 0 && !cfg.bar_symbol.empty()) || rem > 0;
+                    estimated += static_cast<std::size_t>(full) * cfg.bar_symbol.size();
+                    if (rem > 0) {
+                        estimated += eighth_blocks[0].size();
+                    }
+                    if (has_bar) {
+                        std::string_view const color = cfg.colors.empty()
+                            ? std::string_view{}
+                            : cfg.colors[si % cfg.colors.size()];
+                        if (!color.empty()) {
+                            estimated += color.size() + reset.size();
+                        }
+                    }
+                }
+            }
+        }
+        out.reserve(estimated);
     }
     bool first = true;
     for (std::size_t c = 0; c < categories; ++c) {
@@ -907,7 +947,7 @@ inline auto resolve_min_max(double const data_min, double const data_max, Config
                 std::string_view const color = cfg.colors.empty() ? std::string_view{}
                                                                   : cfg.colors[si % cfg.colors.size()];
                 std::string bar_str;
-                int const len = eighth_len(v);
+                int const len = lengths[c * series.size() + si];
                 int const full = len / 8;
                 int const rem = len % 8;
                 for (int i = 0; i < full; ++i) {

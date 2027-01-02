@@ -302,6 +302,17 @@ TEST_CASE("plot: 1 文字ラベルが Y 軸シンボルに上書きされない"
     CHECK(empty_first.starts_with("  \xe2\x94\xa4 "));
 }
 
+TEST_CASE("bar / bar_block: 短い棒が大半でも capacity が出力サイズ相応になる") {
+    std::vector<double> series(200, 0.0);
+    series[0] = 1.0;
+    Config cfg;
+    cfg.height = 5000.0;
+    for (std::string const& out : {bar(series, cfg), bar_block(series, cfg)}) {
+        CHECK(!out.empty());
+        CHECK(out.capacity() <= out.size() * 2);
+    }
+}
+
 TEST_CASE("bar_block: INT_MAX/8 を超える幅は std::invalid_argument を送出する") {
     Config cfg;
     cfg.height = static_cast<double>(std::numeric_limits<int>::max() / 8 + 1);
